@@ -36,9 +36,7 @@ struct RelayApp: App {
             }
         }
 
-        #if DEBUG
-        IntervalsAdapter.seedCredentialsFromBundleIfNeeded()
-        #endif
+        KeychainHelper.allowReadingWhileLocked()
 
         #if os(iOS)
         BackgroundSyncTask.shared.registerHandlers(container: container)
@@ -93,6 +91,11 @@ private struct RootView: View {
                 break
             }
         }
+        #if DEBUG
+        .task(id: appState == nil) {
+            if let appState { await Autopilot.run(appState: appState, context: modelContext) }
+        }
+        #endif
         .onChange(of: appState?.onboardingCompleted) { _, completed in
             if completed == true { syncIfStale() }
         }

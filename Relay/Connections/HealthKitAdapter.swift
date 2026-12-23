@@ -10,7 +10,7 @@ import CoreLocation
 import Foundation
 @preconcurrency import HealthKit
 
-actor HealthKitAdapter: ConnectionAdapter {
+actor HealthKitAdapter: WorkoutStore {
 
     let connectionType: ConnectionType = .healthKit
 
@@ -27,6 +27,10 @@ actor HealthKitAdapter: ConnectionAdapter {
     }
 
     func authenticate() async throws {
+        try await authenticate(alsoReading: [])
+    }
+
+    func authenticate(alsoReading extraTypes: Set<HKObjectType>) async throws {
         guard HKHealthStore.isHealthDataAvailable() else {
             throw AdapterError.unavailable("HealthKit is not available on this device")
         }
@@ -45,6 +49,7 @@ actor HealthKitAdapter: ConnectionAdapter {
         ]
         let readTypes: Set<HKObjectType> = Set(quantityTypes.map { HKQuantityType($0) as HKObjectType })
             .union([HKObjectType.workoutType(), HKSeriesType.workoutRoute()])
+            .union(extraTypes)
         let writeTypes: Set<HKSampleType> = Set((quantityTypes + Self.writeOnlyTypes).map { HKQuantityType($0) as HKSampleType })
             .union([HKObjectType.workoutType(), HKSeriesType.workoutRoute()])
 
@@ -101,6 +106,14 @@ actor HealthKitAdapter: ConnectionAdapter {
             }
         }
         return workouts
+    }
+
+    func workouts(startingNear date: Date, tolerance: TimeInterval) async throws -> [NormalizedWorkout] {
+        let predicate = HKQuery.predicateForSamples(withStart: date.addingTimeInterval(-tolerance),
+                                                    end: date.addingTimeInterval(tolerance), options: .strictStartDate)
+        return try await HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [])
+            .result(for: store)
+            .map { $0.toNormalized() }
     }
 
     // MARK: - Elevation via GPS route

@@ -64,6 +64,12 @@ final class WorkoutRecord {
         syncRecords.first(where: { $0.isPrimarySource })?.connection
     }
 
+    /// Where the copy Relay writes to Health comes from. Not the same as `primarySource`:
+    /// Health outranks Intervals.icu for runs, even for a run Health doesn't have.
+    var uploadSource: SyncRecord? {
+        syncRecords.first { $0.connection != .healthKit && $0.state == .source }
+    }
+
     // MARK: - Init
 
     init(

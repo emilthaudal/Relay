@@ -11,6 +11,7 @@
 import BackgroundTasks
 import Foundation
 import SwiftData
+import UIKit
 
 final class BackgroundSyncTask {
 
@@ -23,6 +24,8 @@ final class BackgroundSyncTask {
 
     /// iOS decides when the task actually runs; this is only the earliest time.
     private let minimumInterval: TimeInterval = 30 * 60
+    /// Sooner, when the last try found the phone locked.
+    private let lockedRetryInterval: TimeInterval = 10 * 60
 
     private var container: ModelContainer?
 
@@ -45,9 +48,9 @@ final class BackgroundSyncTask {
         }
     }
 
-    func scheduleNextRefresh() {
+    func scheduleNextRefresh(after interval: TimeInterval? = nil) {
         let request = BGAppRefreshTaskRequest(identifier: Self.identifier)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: minimumInterval)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: interval ?? minimumInterval)
         Task {
             do {
                 try await BGTaskScheduler.shared.submitTaskRequest(request)
@@ -133,6 +136,12 @@ final class BackgroundSyncTask {
     // MARK: - Task handler
 
     private func handle(task: BGAppRefreshTask) {
+        // Health can't be read while the phone is locked, so Relay couldn't tell what's already there.
+        guard UIApplication.shared.isProtectedDataAvailable else {
+            scheduleNextRefresh(after: lockedRetryInterval)
+            task.setTaskCompleted(success: true)
+            return
+        }
         scheduleNextRefresh()
 
         guard let container else {

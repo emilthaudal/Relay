@@ -76,6 +76,15 @@ struct HealthKitSeriesTests {
         #expect(s.metadata()[HKMetadataKeyWeatherTemperature] == nil)
     }
 
+    @Test("total distance is kept when there's no distance stream")
+    func distanceWithoutStream() {
+        let streams = ActivityStreams(startDate: start, time: Array(0..<60), heartRate: Array(repeating: 120, count: 60))
+        let workout = NormalizedWorkout(externalID: "i1", source: .intervals, startDate: start, duration: 60,
+                                        sportType: .ride, name: "Test", distance: 500)
+        let samples = HealthKitSeries(streams: streams, workout: workout, workoutEnd: start.addingTimeInterval(60)).samples()
+        #expect(quantities(samples, .distanceCycling, unit: .meter()) == [500])
+    }
+
     @Test("indoor rides get no route, even with coordinates")
     func indoorNoRoute() {
         let s = series(sport: .virtualRide, isTrainer: true, seconds: 2) {

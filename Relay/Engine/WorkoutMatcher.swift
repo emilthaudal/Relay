@@ -10,7 +10,7 @@ import Foundation
 
 struct WorkoutMatcher {
 
-    private static let startToleranceSeconds: TimeInterval = 300
+    static let startToleranceSeconds: TimeInterval = 300
     private static let minimumOverlapFraction = 0.5
 
     /// Match workouts from multiple sources into clusters.

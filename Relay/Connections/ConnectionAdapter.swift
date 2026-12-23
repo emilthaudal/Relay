@@ -29,3 +29,20 @@ protocol ConnectionAdapter: Actor {
     /// Upload a workout to this platform and return the platform-assigned ID.
     func upload(_ workout: NormalizedWorkout) async throws -> String
 }
+
+/// A platform Relay copies workouts from, with their per-second data.
+protocol WorkoutSource: ConnectionAdapter {
+    var lastSkippedFromStrava: Int { get async }
+
+    /// Nil when the activity has no per-second data, such as a manual entry. Throws when the
+    /// data couldn't be read, so a network failure is never mistaken for "there is none".
+    func fetchStreams(activityID: String, startDate: Date) async throws -> ActivityStreams?
+}
+
+/// Apple Health, as the sync engine uses it.
+protocol WorkoutStore: ConnectionAdapter {
+    func earliestReadableWorkoutDate() async -> Date?
+    /// Workouts from any app that start within `tolerance` of `date`.
+    func workouts(startingNear date: Date, tolerance: TimeInterval) async throws -> [NormalizedWorkout]
+    func uploadWithStreams(_ workout: NormalizedWorkout, streams: ActivityStreams) async throws -> String
+}

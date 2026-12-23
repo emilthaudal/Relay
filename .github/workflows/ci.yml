@@ -6,69 +6,29 @@ on:
   pull_request:
     branches: [main]
 
-# NOTE: This project targets iOS 26.2 and requires Xcode 26.
-# GitHub-hosted macOS runners currently ship Xcode 16.x and will fail to
-# compile until Xcode 26 reaches General Availability (expected ~WWDC 2026).
-# The workflow is structured correctly and will pass automatically once the
-# runner image is updated. To build and test today, use Xcode 26 locally.
-
 jobs:
-  build-and-test:
+  test:
     name: Build & Test
-    runs-on: macos-latest
-
+    runs-on: xcode-27
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
+      - uses: actions/checkout@v4
 
-      - name: Select Xcode
-        # Uses the latest Xcode available on the runner.
-        # Pin to a specific version once Xcode 26 is available, e.g.:
-        #   sudo xcode-select -s /Applications/Xcode_26.0.app
+      - name: Pick a simulator
         run: |
-          xcode-select --print-path
-          xcodebuild -version
+          udid=$(xcrun simctl list devices available --json | jq -r \
+            '[.devices | to_entries[] | select(.key | contains("iOS-27")) | .value[] | select(.name | startswith("iPhone"))][0].udid // empty')
+          [ -n "$udid" ] || { echo "No iOS 27 iPhone simulator on this runner"; xcrun simctl list; exit 1; }
+          echo "SIMULATOR=$udid" >> "$GITHUB_ENV"
 
-      - name: Install xcpretty
-        run: gem install xcpretty
-
-      - name: Resolve dependencies
+      # RelayUITests needs a person's Intervals.icu data; scripts/verify-health.sh runs it locally.
+      - name: Test
         run: |
-          xcodebuild \
-            -resolvePackageDependencies \
-            -project Relay.xcodeproj \
-            -scheme Relay
-        # No-op if there are no Swift Package dependencies (currently none).
-        continue-on-error: true
+          xcodebuild test -project Relay.xcodeproj -scheme Relay \
+            -destination "platform=iOS Simulator,id=$SIMULATOR" \
+            -only-testing:RelayTests -resultBundlePath TestResults.xcresult
 
-      - name: Build for testing
-        run: |
-          xcodebuild build-for-testing \
-            -project Relay.xcodeproj \
-            -scheme Relay \
-            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
-            -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO \
-            | xcpretty --color || exit ${PIPESTATUS[0]}
-
-      - name: Run tests
-        run: |
-          xcodebuild test-without-building \
-            -project Relay.xcodeproj \
-            -scheme Relay \
-            -destination 'platform=iOS Simulator,name=iPhone 16,OS=latest' \
-            -configuration Debug \
-            CODE_SIGNING_ALLOWED=NO \
-            | xcpretty --color || exit ${PIPESTATUS[0]}
-        # Tests will be skipped if no test files exist yet.
-        # Add unit tests under RelayTests/ to make this step meaningful.
-        continue-on-error: true
-
-      - name: Upload test results
-        if: always()
-        uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v4
+        if: failure()
         with:
           name: test-results
-          path: |
-            **/TestResults/*.xcresult
-          if-no-files-found: ignore
+          path: TestResults.xcresult

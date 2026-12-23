@@ -11,14 +11,26 @@ enum KeychainHelper {
     @preconcurrency
     static func set(_ value: String, forKey key: String) {
         let data = Data(value.utf8)
+        delete(forKey: key)
         let query: [CFString: Any] = [
             kSecClass: kSecClassGenericPassword,
             kSecAttrService: "emtb.Relay",
             kSecAttrAccount: key,
-            kSecValueData: data
+            kSecValueData: data,
+            kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock
         ]
-        SecItemDelete(query as CFDictionary)
         SecItemAdd(query as CFDictionary, nil)
+    }
+
+    /// Items saved by earlier versions can only be read while the phone is unlocked, which
+    /// background sync can't count on. Does nothing to items that are already updated.
+    static func allowReadingWhileLocked() {
+        let query: [CFString: Any] = [
+            kSecClass: kSecClassGenericPassword,
+            kSecAttrService: "emtb.Relay"
+        ]
+        let update: [CFString: Any] = [kSecAttrAccessible: kSecAttrAccessibleAfterFirstUnlock]
+        SecItemUpdate(query as CFDictionary, update as CFDictionary)
     }
 
     @preconcurrency

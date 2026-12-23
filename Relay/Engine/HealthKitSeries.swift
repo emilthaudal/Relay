@@ -100,9 +100,13 @@ nonisolated struct HealthKitSeries {
     // MARK: - Cumulative quantities (bucketed)
 
     private func distanceSamples() -> [HKSample] {
-        guard let distance = streams.distance else { return [] }
-        let cumulative = forwardFilled(distance)
         let type = HKQuantityType(workout.sportType.hkDistanceType)
+        guard let distance = streams.distance else {
+            guard let total = workout.distance, total > 0 else { return [] }
+            return [HKQuantitySample(type: type, quantity: HKQuantity(unit: .meter(), doubleValue: total),
+                                     start: workout.startDate, end: workoutEnd)]
+        }
+        let cumulative = forwardFilled(distance)
 
         return buckets().compactMap { bucket in
             let meters = cumulative[bucket.upperBound] - cumulative[bucket.lowerBound]

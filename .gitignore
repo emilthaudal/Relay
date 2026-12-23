@@ -47,7 +47,7 @@ fastlane/screenshots/**/*.png
 fastlane/test_output
 
 # Secrets / environment files
-Relay/Secrets.xcconfig
+Secrets.xcconfig
 .env
 .env.*
 *.pem

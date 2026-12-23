@@ -5,10 +5,12 @@
 //  Central orchestrator: fetches workouts from all enabled adapters, clusters/merges them,
 //  persists WorkoutRecords + SyncRecords to SwiftData, then uploads to HealthKit.
 //  Streams (per-second time-series) are fetched from Intervals.icu and written to
-//  HealthKit when available; falls back to aggregate stats if streams are unavailable.
+//  HealthKit; activities that have none are written with aggregate stats. A workout whose
+//  streams couldn't be read isn't written at all: it stays queued for the next sync.
 //
 
 import Foundation
+import HealthKit
 import Observation
 import SwiftData
 
@@ -45,8 +47,13 @@ final class SyncEngine {
 
     // MARK: - Adapters
 
-    private let healthKit  = HealthKitAdapter()
-    private let intervals  = IntervalsAdapter()
+    private let healthKit: any WorkoutStore
+    private let intervals: any WorkoutSource
+
+    init(healthKit: any WorkoutStore = HealthKitAdapter(), intervals: any WorkoutSource = IntervalsAdapter()) {
+        self.healthKit = healthKit
+        self.intervals = intervals
+    }
 
     // MARK: - Public API
 
@@ -80,7 +87,7 @@ final class SyncEngine {
 
         switch destination {
         case .healthKit:
-            await uploadToHealthKit(record: record)
+            do { try await uploadToHealthKit(record: record) } catch { lastError = error }
             try? context.save()
         default:
             record.syncRecords.first(where: { $0.connection == destination })?.markFailed(
@@ -162,13 +169,14 @@ final class SyncEngine {
         }
         try context.save()
 
-        // 3. Upload to HealthKit for any workout that's still pending there
+        // 3. Upload to HealthKit every workout that isn't there yet. Failed ones are tried again,
+        // and so are ones left "uploading" when iOS ended the app: only one sync runs at a time.
         guard appState.enabledConnections.contains(.healthKit),
               appState.autoSyncToHealthKit else { return }
 
         let allRecords = (try? context.fetch(FetchDescriptor<WorkoutRecord>())) ?? []
         let pending = allRecords.filter { record in
-            record.syncRecords.contains { $0.connection == .healthKit && $0.state == .pending }
+            record.syncRecords.contains { $0.connection == .healthKit && [.pending, .failed, .uploading].contains($0.state) }
         }
 
         // With limited Health access (iOS 27), Relay can't see workouts before the user's
@@ -183,8 +191,8 @@ final class SyncEngine {
         report(SyncProgress(saved: 0, total: pendingForHK.count))
         for (index, record) in pendingForHK.enumerated() {
             try Task.checkCancellation()
-            await uploadToHealthKit(record: record)
-            try? context.save()
+            defer { try? context.save() }
+            try await uploadToHealthKit(record: record, skipIfInHealth: true)
             report(SyncProgress(saved: index + 1, total: pendingForHK.count))
         }
 
@@ -195,50 +203,51 @@ final class SyncEngine {
 
     // MARK: - HealthKit upload
 
-    private func uploadToHealthKit(record: WorkoutRecord) async {
+    /// Throws only when the whole sync should stop: it was cancelled, or the phone was locked and
+    /// Health closed with it. The workout then stays pending. Any other failure is kept on the record.
+    ///
+    /// `skipIfInHealth` leaves out a workout another app has saved since it was queued.
+    private func uploadToHealthKit(record: WorkoutRecord, skipIfInHealth: Bool = false) async throws {
         let workout = record.toNormalized()
         guard let hkSync = record.syncRecords.first(where: { $0.connection == .healthKit }) else { return }
 
         hkSync.state = .uploading
 
         do {
-            let hkID: String
+            if skipIfInHealth,
+               let existing = try await healthKit.workouts(startingNear: workout.startDate,
+                                                           tolerance: WorkoutMatcher.startToleranceSeconds)
+                   .first(where: { WorkoutMatcher.matches($0, workout) }) {
+                hkSync.externalID = existing.externalID
+                hkSync.markSynced()
+                return
+            }
 
-            // Prefer time-series streams from the primary source
-            if let sourceSync = record.syncRecords.first(where: { $0.isPrimarySource && $0.connection != .healthKit }),
-               let streams = await fetchStreams(connection: sourceSync.connection,
-                                               activityID: sourceSync.externalID,
-                                               startDate: workout.startDate) {
+            let streams: ActivityStreams? = if let source = record.uploadSource, source.connection == .intervals {
+                try await intervals.fetchStreams(activityID: source.externalID, startDate: workout.startDate)
+            } else {
+                nil
+            }
+            try Task.checkCancellation()
+
+            let hkID: String
+            if let streams {
                 print("[SyncEngine] Uploading \"\(record.name)\" to HealthKit with \(streams.time.count) stream samples")
                 hkID = try await healthKit.uploadWithStreams(workout, streams: streams)
             } else {
-                print("[SyncEngine] Uploading \"\(record.name)\" to HealthKit with aggregate stats (streams unavailable)")
+                print("[SyncEngine] Uploading \"\(record.name)\" to HealthKit with aggregate stats (it has no streams)")
                 hkID = try await healthKit.upload(workout)
             }
 
             hkSync.externalID = hkID
             hkSync.markSynced()
         } catch {
+            if Task.isCancelled || (error as? HKError)?.code == .errorDatabaseInaccessible {
+                hkSync.state = .pending
+                throw error
+            }
             hkSync.markFailed(error: error)
             print("[SyncEngine] HealthKit upload failed for \"\(record.name)\": \(error)")
-        }
-    }
-
-    private func fetchStreams(connection: ConnectionType,
-                              activityID: String,
-                              startDate: Date) async -> ActivityStreams? {
-        switch connection {
-        case .intervals:
-            do {
-                let s = try await intervals.fetchStreams(activityID: activityID, startDate: startDate)
-                print("[SyncEngine] Intervals.icu streams OK: \(s.time.count) samples")
-                return s
-            } catch {
-                print("[SyncEngine] Intervals.icu streams failed: \(error)")
-                return nil
-            }
-        default:
-            return nil
         }
     }
 
@@ -323,8 +332,8 @@ extension WorkoutRecord {
     func toNormalized() -> NormalizedWorkout {
         NormalizedWorkout(
             id: id,
-            externalID: syncRecords.first(where: { $0.isPrimarySource })?.externalID ?? id.uuidString,
-            source: syncRecords.first(where: { $0.isPrimarySource })?.connection ?? .healthKit,
+            externalID: uploadSource?.externalID ?? id.uuidString,
+            source: uploadSource?.connection ?? .healthKit,
             startDate: startDate,
             duration: duration,
             sportType: sportType,

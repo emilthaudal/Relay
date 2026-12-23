@@ -13,7 +13,7 @@ private enum K {
     static let apiKey    = "relay.intervals.apiKey"
 }
 
-actor IntervalsAdapter: ConnectionAdapter {
+actor IntervalsAdapter: WorkoutSource {
 
     let connectionType: ConnectionType = .intervals
 
@@ -43,20 +43,6 @@ actor IntervalsAdapter: ConnectionAdapter {
             KeychainHelper.set(apiKey, forKey: K.apiKey)
         }
     }
-
-    #if DEBUG
-    /// Seeds the Keychain from the Secrets.xcconfig values baked into Debug builds.
-    @MainActor
-    static func seedCredentialsFromBundleIfNeeded() {
-        guard KeychainHelper.get(forKey: K.apiKey) == nil,
-              let id = Bundle.main.object(forInfoDictionaryKey: "IntervalsAthleteID") as? String,
-              let key = Bundle.main.object(forInfoDictionaryKey: "IntervalsAPIKey") as? String,
-              !id.isEmpty, !key.isEmpty
-        else { return }
-        KeychainHelper.set(id, forKey: K.athleteID)
-        KeychainHelper.set(key, forKey: K.apiKey)
-    }
-    #endif
 
     // MARK: - Auth
 
@@ -120,7 +106,7 @@ actor IntervalsAdapter: ConnectionAdapter {
 
     // MARK: - Activity streams (per-second time-series)
 
-    func fetchStreams(activityID: String, startDate: Date) async throws -> ActivityStreams {
+    func fetchStreams(activityID: String, startDate: Date) async throws -> ActivityStreams? {
         var request = await makeRequest(path: "activity/\(activityID)/streams")
         request.url = request.url?.appending(queryItems: [
             URLQueryItem(name: "types", value: "time,heartrate,watts,cadence,velocity_smooth,altitude,distance,latlng,"
@@ -129,8 +115,8 @@ actor IntervalsAdapter: ConnectionAdapter {
         let (data, response) = try await URLSession.shared.data(for: request)
         try validateResponse(response)
 
-        var streams = try Self.parseStreams(data, startDate: startDate)
-        streams.laps = (try? await fetchLaps(activityID: activityID)) ?? []
+        guard var streams = try Self.parseStreams(data, startDate: startDate) else { return nil }
+        streams.laps = try await fetchLaps(activityID: activityID)
         print("[IntervalsAdapter] Streams for \(activityID): \(streams.time.count) samples, \(streams.laps.count) laps")
         return streams
     }
@@ -143,7 +129,8 @@ actor IntervalsAdapter: ConnectionAdapter {
         return try JSONDecoder().decode(IntervalsActivityDetail.self, from: data).laps
     }
 
-    nonisolated static func parseStreams(_ data: Data, startDate: Date) throws -> ActivityStreams {
+    /// Nil when there's no time axis to place samples on.
+    nonisolated static func parseStreams(_ data: Data, startDate: Date) throws -> ActivityStreams? {
         let items = try JSONDecoder().decode([IntervalsStreamItem].self, from: data)
         var streamMap: [String: IntervalsStreamItem] = [:]
         for item in items where !(item.allNull ?? false) {
@@ -151,6 +138,7 @@ actor IntervalsAdapter: ConnectionAdapter {
         }
 
         let time = (streamMap["time"]?.data ?? []).map { Int($0 ?? 0) }
+        guard time.count > 1 else { return nil }
         return ActivityStreams(
             startDate: startDate,
             time:      time,
