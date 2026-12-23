@@ -71,9 +71,20 @@ enum Autopilot {
         container.mainContext.insert(state)
 
         let health = ReadOnlyHealth()
+        let since = Date(timeIntervalSinceNow: -Double(days) * 24 * 3600)
+        let clock = ContinuousClock()
+        let healthTime = try await clock.measure { _ = try await health.fetchWorkouts(since: since) }
+        let intervalsTime = try await clock.measure { _ = try await IntervalsAdapter().fetchWorkouts(since: since) }
+
         let engine = SyncEngine(healthKit: health)
-        await engine.syncHistorical(appState: state, context: container.mainContext, days: days)
+        let syncTime = await clock.measure {
+            await engine.syncHistorical(appState: state, context: container.mainContext, days: days)
+        }
         if let error = engine.lastError { throw error }
+        let again = await clock.measure {
+            await engine.syncHistorical(appState: state, context: container.mainContext, days: days)
+        }
+        print("[Timing] read Health \(healthTime), read Intervals.icu \(intervalsTime), whole sync \(syncTime), again \(again)")
 
         for record in try container.mainContext.fetch(FetchDescriptor<WorkoutRecord>(sortBy: [SortDescriptor(\.startDate)])) {
             let sources = record.syncRecords.map { "\($0.connection.rawValue)=\($0.state.rawValue)" }.sorted()

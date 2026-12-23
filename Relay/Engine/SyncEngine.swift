@@ -162,8 +162,12 @@ final class SyncEngine {
 
         // 2. Cluster into matched groups and persist
         let clusters = WorkoutMatcher.cluster(allWorkouts)
+        var known: [String: WorkoutRecord] = [:]
+        for record in try context.fetch(FetchDescriptor<WorkoutRecord>()) {
+            for sync in record.syncRecords { known[Self.key(sync.connection, sync.externalID)] = record }
+        }
         for cluster in clusters {
-            upsert(cluster: cluster, appState: appState, into: context)
+            upsert(cluster: cluster, appState: appState, into: context, known: &known)
         }
         // Records saved before the list was sectioned by month have no key yet.
         for record in (try? context.fetch(FetchDescriptor<WorkoutRecord>(predicate: #Predicate { $0.monthKey == nil }))) ?? [] {
@@ -260,9 +264,15 @@ final class SyncEngine {
 
     // MARK: - Persistence
 
+    private static func key(_ source: ConnectionType, _ externalID: String) -> String {
+        "\(source.rawValue):\(externalID)"
+    }
+
+    /// `known` finds the record of a workout seen in an earlier sync, by `key`.
     func upsert(cluster: [NormalizedWorkout],
                 appState: AppState,
-                into context: ModelContext) {
+                into context: ModelContext,
+                known: inout [String: WorkoutRecord]) {
         let orderedSources = SourcePriorityResolver.orderedSources(
             for: cluster.first!.sportType,
             appState: appState
@@ -270,12 +280,9 @@ final class SyncEngine {
         let merged = WorkoutMerger.merge(cluster, orderedSources: orderedSources)
 
         // Look up by matching any external ID in the cluster (stable across fetches)
-        let existing = (try? context.fetch(FetchDescriptor<WorkoutRecord>())) ?? []
-        let record = existing.first(where: { existingRecord in
-            existingRecord.syncRecords.contains { sr in
-                cluster.contains { w in w.source == sr.connection && w.externalID == sr.externalID }
-            }
-        }) ?? {
+        let keys = cluster.map { Self.key($0.source, $0.externalID) }
+        let existing = keys.compactMap { known[$0] }.first
+        let record = existing ?? {
             let r = WorkoutRecord(
                 id: merged.id,
                 startDate: merged.startDate,
@@ -288,7 +295,10 @@ final class SyncEngine {
             return r
         }()
 
+        for key in keys { known[key] = record }
+
         // Update all metrics (higher-priority source may have richer data now)
+        record.name            = merged.name
         record.timeZoneID      = merged.timeZone?.identifier
         record.deviceName      = merged.deviceName
         record.distance        = merged.distance

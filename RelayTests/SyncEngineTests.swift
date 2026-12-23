@@ -130,7 +130,8 @@ struct SyncEngineTests {
     @Test("a workout left uploading when iOS ended the app is picked up again")
     func resumesInterruptedUpload() async throws {
         let engine = SyncEngine(healthKit: health, intervals: StubIntervals([workout()], streams: .success(streams)))
-        engine.upsert(cluster: [workout()], appState: appState, into: container.mainContext)
+        var known: [String: WorkoutRecord] = [:]
+        engine.upsert(cluster: [workout()], appState: appState, into: container.mainContext, known: &known)
         let record = try #require(try container.mainContext.fetch(FetchDescriptor<WorkoutRecord>()).first)
         record.syncRecords.first { $0.connection == .healthKit }?.state = .uploading
         await sync(engine)

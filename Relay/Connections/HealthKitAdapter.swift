@@ -99,13 +99,7 @@ actor HealthKitAdapter: WorkoutStore {
             store.execute(query)
         }
 
-        var workouts = hkWorkouts.map { $0.toNormalized() }
-        for i in workouts.indices {
-            if let gain = await elevationGain(for: hkWorkouts[i]) {
-                workouts[i].elevationGain = gain
-            }
-        }
-        return workouts
+        return hkWorkouts.map { $0.toNormalized() }
     }
 
     func workouts(startingNear date: Date, tolerance: TimeInterval) async throws -> [NormalizedWorkout] {
@@ -114,65 +108,6 @@ actor HealthKitAdapter: WorkoutStore {
         return try await HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [])
             .result(for: store)
             .map { $0.toNormalized() }
-    }
-
-    // MARK: - Elevation via GPS route
-
-    private func elevationGain(for workout: HKWorkout) async -> Double? {
-        let routes: [HKWorkoutRoute]
-        do {
-            routes = try await withCheckedThrowingContinuation { continuation in
-                let predicate = HKQuery.predicateForObjects(from: workout)
-                let query = HKSampleQuery(
-                    sampleType: HKSeriesType.workoutRoute(),
-                    predicate: predicate,
-                    limit: HKObjectQueryNoLimit,
-                    sortDescriptors: nil
-                ) { _, samples, error in
-                    if let error { continuation.resume(throwing: error) }
-                    else { continuation.resume(returning: (samples as? [HKWorkoutRoute]) ?? []) }
-                }
-                store.execute(query)
-            }
-        } catch {
-            return nil
-        }
-
-        guard !routes.isEmpty else { return nil }
-
-        var totalGain = 0.0
-        for route in routes {
-            guard let locations = try? await routeLocations(for: route), locations.count > 1 else { continue }
-            var prev = locations[0].altitude
-            for loc in locations.dropFirst() {
-                let delta = loc.altitude - prev
-                if delta > 0 { totalGain += delta }
-                prev = loc.altitude
-            }
-        }
-
-        return totalGain > 0 ? totalGain : nil
-    }
-
-    private func routeLocations(for route: HKWorkoutRoute) async throws -> [CLLocation] {
-        try await withCheckedThrowingContinuation { continuation in
-            var collected: [CLLocation] = []
-            var resumed = false
-            let query = HKWorkoutRouteQuery(route: route) { _, locations, done, error in
-                guard !resumed else { return }
-                if let error {
-                    resumed = true
-                    continuation.resume(throwing: error)
-                    return
-                }
-                if let locs = locations { collected.append(contentsOf: locs) }
-                if done {
-                    resumed = true
-                    continuation.resume(returning: collected)
-                }
-            }
-            store.execute(query)
-        }
     }
 
     // MARK: - Upload (aggregate stats — single sample per metric spanning full workout)
@@ -433,7 +368,10 @@ private extension HKWorkout {
             startDate: startDate,
             duration: duration,
             sportType: workoutActivityType.relaySportType,
-            name: metadata?[HKMetadataKeyWorkoutBrandName] as? String ?? workoutActivityType.relaySportType.displayName,
+            // "Title" is where RunGap keeps the name.
+            name: ["RelayWorkoutName", HKMetadataKeyWorkoutBrandName, "Title"].lazy
+                .compactMap { self.metadata?[$0] as? String }
+                .first { !$0.isEmpty } ?? workoutActivityType.relaySportType.displayName,
             isTrainer: metadata?[HKMetadataKeyIndoorWorkout] as? Bool ?? false,
             distance: distance,
             calories: calories ?? nil,
@@ -443,7 +381,8 @@ private extension HKWorkout {
             maxPower: maxPower,
             avgCadence: avgCadence,
             avgSpeed: avgSpeed,
-            maxSpeed: maxSpeed
+            maxSpeed: maxSpeed,
+            elevationGain: (metadata?[HKMetadataKeyElevationAscended] as? HKQuantity)?.doubleValue(for: .meter())
         )
     }
 }

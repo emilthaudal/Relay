@@ -53,7 +53,8 @@ struct WorkoutListView: View {
     private var list: some View {
         List {
             SyncNoticesSection(engine: engine)
-            ForEach(months) { month in
+            // SwiftData sorts the sections by key, oldest first, whatever the query's order.
+            ForEach(months.reversed()) { month in
                 Section(WorkoutRecord.monthTitle(for: month.title)) {
                     ForEach(month) { workout in
                         Button { showingWorkout = workout } label: {
@@ -140,9 +141,13 @@ private struct WorkoutRow: View {
 
             Spacer()
 
-            SyncStatusBadge(state: workout.syncState)
+            // In Health is the normal case, so only the exceptions get a badge.
+            if workout.syncState != .synced {
+                SyncStatusBadge(state: workout.syncState)
+            }
         }
         .padding(.vertical, 4)
+        .contentShape(.rect)
     }
 
     private func formattedDuration(_ seconds: TimeInterval) -> String {
