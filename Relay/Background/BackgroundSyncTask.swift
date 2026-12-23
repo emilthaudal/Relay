@@ -113,7 +113,7 @@ final class BackgroundSyncTask {
             let engine = SyncEngine.shared
             await engine.syncHistorical(appState: appState, context: container.mainContext, days: days) { update in
                 task.progress.totalUnitCount = Int64(update.total + 1)
-                task.progress.completedUnitCount = Int64(update.saved + 1)
+                task.progress.completedUnitCount = Int64(update.done + 1)
                 let subtitle = update.total == 0
                     ? "Everything is already in Apple Health"
                     : "\(update.saved) of \(update.total) saved to Apple Health"

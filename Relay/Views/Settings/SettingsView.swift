@@ -62,7 +62,7 @@ struct SettingsView: View {
                     .disabled(isSyncing)
 
                     if let progress = engine.progress, progress.total > 0 {
-                        ProgressView(value: Double(progress.saved), total: Double(progress.total)) {
+                        ProgressView(value: Double(progress.done), total: Double(progress.total)) {
                             Text("\(progress.saved) of \(progress.total) saved to Apple Health")
                                 .font(.caption)
                                 .foregroundStyle(.secondary)

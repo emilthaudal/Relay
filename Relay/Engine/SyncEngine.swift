@@ -42,7 +42,9 @@ final class SyncEngine {
 
     struct SyncProgress: Equatable {
         var saved: Int
+        var failed = 0
         var total: Int
+        var done: Int { saved + failed }
     }
 
     // MARK: - Adapters
@@ -188,12 +190,17 @@ final class SyncEngine {
         }
         heldBackBeforeHealthAccess = pending.count - pendingForHK.count
 
-        report(SyncProgress(saved: 0, total: pendingForHK.count))
-        for (index, record) in pendingForHK.enumerated() {
+        var progress = SyncProgress(saved: 0, total: pendingForHK.count)
+        report(progress)
+        for record in pendingForHK {
             try Task.checkCancellation()
             defer { try? context.save() }
             try await uploadToHealthKit(record: record, skipIfInHealth: true)
-            report(SyncProgress(saved: index + 1, total: pendingForHK.count))
+            if record.syncState == .failed { progress.failed += 1 } else { progress.saved += 1 }
+            report(progress)
+        }
+        if progress.failed > 0 {
+            lastError = AdapterError.uploadFailed("\(progress.failed) of \(progress.total) workouts weren't saved to Apple Health. Relay tries again at the next sync.")
         }
 
         if !fetchErrors.isEmpty {

@@ -110,11 +110,21 @@ struct SyncEngineTests {
         await sync(engine)
         #expect(await health.writes.isEmpty)
         #expect(try healthState() == .failed)
+        #expect(engine.lastError != nil)
 
         await intervals.answer(.success(streams))
         await sync(engine)
         #expect(await health.writes == [.streams("i1")])
         #expect(try healthState() == .synced)
+    }
+
+    @Test("progress doesn't count a failed workout as saved")
+    func progressCountsFailures() async throws {
+        let intervals = StubIntervals([workout()], streams: .failure(AdapterError.networkError("HTTP 500")))
+        var last: SyncEngine.SyncProgress?
+        await SyncEngine(healthKit: health, intervals: intervals)
+            .syncHistorical(appState: appState, context: container.mainContext, days: 30) { last = $0 }
+        #expect(last == .init(saved: 0, failed: 1, total: 1))
     }
 
     @Test("a workout left uploading when iOS ended the app is picked up again")
