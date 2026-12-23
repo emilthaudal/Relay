@@ -188,7 +188,7 @@ actor HealthKitAdapter: WorkoutStore {
     func uploadWithStreams(_ workout: NormalizedWorkout, streams: ActivityStreams) async throws -> String {
         let end = workout.startDate.addingTimeInterval(workout.duration)
         let series = HealthKitSeries(streams: streams, workout: workout, workoutEnd: end)
-        return try await save(workout, samples: series.samples(), events: series.lapEvents(),
+        return try await save(workout, samples: series.samples(), events: series.lapEvents() + series.pauseEvents(),
                               locations: series.locations(), extraMetadata: series.metadata())
     }
 

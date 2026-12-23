@@ -140,6 +140,7 @@ xcodebuild test \
 | latlng, altitude | GPS route (outdoor only) |
 | temp | weather temperature, the average (outdoor only) |
 | laps (`icu_intervals`) | lap events |
+| gaps of 10 s or more in `time` | pauses, which Health leaves out of the duration |
 
 ## Issue Tracking
 

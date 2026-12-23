@@ -17,6 +17,9 @@ nonisolated struct HealthKitSeries {
 
     /// Cumulative quantities (distance, energy) are written in buckets of this many stream points.
     static let bucketSize = 10
+    /// Bike computers stop recording while paused, which leaves a hole in `time`. Shorter holes
+    /// are dropped readings.
+    static let shortestPause = 10
 
     private var count: Int { streams.time.count }
 
@@ -57,7 +60,8 @@ nonisolated struct HealthKitSeries {
             series.append((watts, isCycling ? .cyclingPower : .runningPower, .watt(), 0...3000))
         }
         if let cadence = streams.cadence, isCycling {
-            series.append((cadence, .cyclingCadence, bpm, 0...300))
+            // Coasting isn't cadence: Intervals.icu leaves zeros out of its average too.
+            series.append((cadence, .cyclingCadence, bpm, 1...300))
         }
         if let velocity = streams.velocity, isCycling || isRunning {
             series.append((velocity, isCycling ? .cyclingSpeed : .runningSpeed, metersPerSecond, 0...50))
@@ -160,11 +164,21 @@ nonisolated struct HealthKitSeries {
     }
 
     /// Index ranges `[a, b]` covering the stream, where each bucket's end is the next one's start.
+    /// None spans a pause.
     private func buckets() -> [ClosedRange<Int>] {
         guard count > 1 else { return [] }
-        return stride(from: 0, to: count - 1, by: Self.bucketSize).map { a in
-            a...min(a + Self.bucketSize, count - 1)
+        let starts = [0] + pauses.map { $0 + 1 }
+        let ends = pauses + [count - 1]
+        return zip(starts, ends).flatMap { first, last in
+            stride(from: first, to: last, by: Self.bucketSize).map { a in
+                a...min(a + Self.bucketSize, last)
+            }
         }
+    }
+
+    /// Indices of the last point before each pause.
+    private var pauses: [Int] {
+        (0..<max(count - 1, 0)).filter { streams.time[$0 + 1] - streams.time[$0] >= Self.shortestPause }
     }
 
     private func bucketInterval(_ bucket: ClosedRange<Int>) -> DateInterval? {
@@ -179,6 +193,16 @@ nonisolated struct HealthKitSeries {
         return (0..<count).map { i in
             if let v = values[safe: i] ?? nil { last = v }
             return last
+        }
+    }
+
+    // MARK: - Pauses
+
+    /// Health leaves the time between pause and resume out of the workout's duration.
+    func pauseEvents() -> [HKWorkoutEvent] {
+        pauses.flatMap { i in
+            [HKWorkoutEvent(type: .pause, dateInterval: DateInterval(start: date(at: i).addingTimeInterval(1), duration: 0), metadata: nil),
+             HKWorkoutEvent(type: .resume, dateInterval: DateInterval(start: date(at: i + 1), duration: 0), metadata: nil)]
         }
     }
 

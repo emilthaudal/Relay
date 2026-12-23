@@ -102,6 +102,9 @@ private struct RootView: View {
     }
 
     private func syncIfStale() {
+        #if DEBUG
+        if Autopilot.isActive { return }
+        #endif
         guard let appState, appState.onboardingCompleted else { return }
         if let last = appState.lastSyncDate, Date().timeIntervalSince(last) < foregroundSyncInterval { return }
         Task {

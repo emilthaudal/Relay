@@ -49,6 +49,9 @@ final class BackgroundSyncTask {
     }
 
     func scheduleNextRefresh(after interval: TimeInterval? = nil) {
+        #if DEBUG
+        if Autopilot.isActive { return }
+        #endif
         let request = BGAppRefreshTaskRequest(identifier: Self.identifier)
         request.earliestBeginDate = Date(timeIntervalSinceNow: interval ?? minimumInterval)
         Task {

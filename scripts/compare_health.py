@@ -56,7 +56,7 @@ for a in activities:
             problems.append(f"{label} {actual} (expected {expected:.1f})")
 
     for label, key, low, high in [("Heart rate", "heartrate", 1, 300), ("Cycling power", "watts", 0, 3000),
-                                  ("Cycling cadence", "cadence", 0, 300), ("Cycling speed", "velocity_smooth", 0, 50)]:
+                                  ("Cycling cadence", "cadence", 1, 300), ("Cycling speed", "velocity_smooth", 0, 50)]:
         values = present(data.get(key), low, high)
         if values:
             stats = linked.get(label) or {}
@@ -64,15 +64,16 @@ for a in activities:
             check(label + " mean", stats.get("mean"), sum(values) / len(values), 0.01)
     check("distance", (linked.get("Distance (cycling)") or {}).get("sum"), a.get("distance"), 0.02)
     check("energy", (linked.get("Active energy") or {}).get("sum"), a.get("calories"), 0.02)
-    check("duration", w["duration"], a["elapsed_time"], 0.01)
+    time = data.get("time") or []
+    paused = sum(b - a for a, b in zip(time, time[1:]) if b - a >= 10)
+    check("duration", w["duration"], a["elapsed_time"] - paused, 0.01)
     indoor = a.get("trainer") or a["type"].startswith("Virtual")
     points = 0 if indoor else len([1 for v in (data.get("latlng") or []) if v is not None])
     check("route points", w["routePoints"], points, 0.02)
     if indoor and w["routePoints"]:
         problems.append("indoor ride has a route")
-    pause = a["elapsed_time"] - (a.get("moving_time") or a["elapsed_time"])
     failures += bool(problems)
-    print(f"{'FAIL' if problems else 'ok  '} {title}, {len(data.get('time') or [])} s, {pause} s not moving"
+    print(f"{'FAIL' if problems else 'ok  '} {title}, {len(time)} s, {paused} s paused"
           + "".join("\n       " + p for p in problems))
 print(f"{len(activities) - failures} of {len(activities)} match")
 sys.exit(1 if failures or not activities else 0)

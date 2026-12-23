@@ -16,14 +16,20 @@
 #if DEBUG
 import Foundation
 import SwiftData
+import UIKit
 
 enum Autopilot {
     static let reportURL = URL.documentsDirectory.appending(path: "health-report.json")
+
+    /// Turns off Relay's own syncing, so an export never changes what's in Health.
+    static let isActive = ProcessInfo.processInfo.arguments.contains { $0.hasPrefix("-relay-") }
 
     static func run(appState: AppState, context: ModelContext) async {
         let arguments = UserDefaults.standard
         let syncDays = arguments.integer(forKey: "relay-sync-history")
         let exportDays = arguments.integer(forKey: "relay-export-health")
+        // Health closes when the phone locks, so keep the screen on.
+        if isActive { UIApplication.shared.isIdleTimerDisabled = true }
         let environment = ProcessInfo.processInfo.environment
         if let athleteID = environment["INTERVALS_ATHLETE_ID"], let apiKey = environment["INTERVALS_API_KEY"] {
             await IntervalsAdapter().setCredentials(athleteID: athleteID, apiKey: apiKey)
