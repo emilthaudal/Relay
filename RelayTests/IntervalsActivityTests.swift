@@ -62,6 +62,20 @@ struct IntervalsActivityTests {
         #expect(try IntervalsAdapter.parseStreams(Data(json.utf8), startDate: .now)?.time == nil)
     }
 
+    @Test("points whose time is missing or goes back are left out, with their readings")
+    func unorderedTime() throws {
+        let json = #"[{"type": "time", "data": [0, 1, null, 3, 3, 2, 4]}, {"type": "heartrate", "data": [100, 101, 102, 103, 104, 105, 106]}]"#
+        let streams = try #require(try IntervalsAdapter.parseStreams(Data(json.utf8), startDate: .now))
+        #expect(streams.time == [0, 1, 3, 4])
+        #expect(streams.heartRate == [100, 101, 103, 106])
+    }
+
+    @Test("a time far out of line doesn't crash or take the rest of the recording with it", arguments: ["1e300", "999999"])
+    func strayTime(stray: String) throws {
+        let json = #"[{"type": "time", "data": [0, 1, \#(stray), 3, 4]}]"#
+        #expect(try IntervalsAdapter.parseStreams(Data(json.utf8), startDate: .now)?.time == [0, 1, 3, 4])
+    }
+
     @Test("an Apple Watch recording is skipped because it already lives in Health, but isn't a Strava stub")
     func appleWatch() throws {
         let activity = try decode("""

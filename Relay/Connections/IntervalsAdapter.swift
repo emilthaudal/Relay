@@ -137,24 +137,44 @@ actor IntervalsAdapter: WorkoutSource {
             streamMap[item.type] = item
         }
 
-        let time = (streamMap["time"]?.data ?? []).map { Int($0 ?? 0) }
-        guard time.count > 1 else { return nil }
+        let points = usablePoints(streamMap["time"]?.data ?? [])
+        guard points.count > 1 else { return nil }
+        /// The readings of the points kept, in step with `time`.
+        func kept(_ values: [Double?]?) -> [Double?]? {
+            values.map { values in points.map { $0.index < values.count ? values[$0.index] : nil } }
+        }
         return ActivityStreams(
             startDate: startDate,
-            time:      time,
-            heartRate: streamMap["heartrate"]?.data,
-            watts:     streamMap["watts"]?.data,
-            cadence:   streamMap["cadence"]?.data,
-            velocity:  streamMap["velocity_smooth"]?.data,
-            altitude:  streamMap["altitude"]?.data,
-            distance:  streamMap["distance"]?.data,
-            latitude:  streamMap["latlng"]?.data,
-            longitude: streamMap["latlng"]?.data2,
-            temperature:         streamMap["temp"]?.data,
-            groundContactTime:   streamMap["stance_time"]?.data,
-            verticalOscillation: streamMap["vertical_oscillation"]?.data,
-            stepLength:          streamMap["step_length"]?.data
+            time:      points.map(\.seconds),
+            heartRate: kept(streamMap["heartrate"]?.data),
+            watts:     kept(streamMap["watts"]?.data),
+            cadence:   kept(streamMap["cadence"]?.data),
+            velocity:  kept(streamMap["velocity_smooth"]?.data),
+            altitude:  kept(streamMap["altitude"]?.data),
+            distance:  kept(streamMap["distance"]?.data),
+            latitude:  kept(streamMap["latlng"]?.data),
+            longitude: kept(streamMap["latlng"]?.data2),
+            temperature:         kept(streamMap["temp"]?.data),
+            groundContactTime:   kept(streamMap["stance_time"]?.data),
+            verticalOscillation: kept(streamMap["vertical_oscillation"]?.data),
+            stepLength:          kept(streamMap["step_length"]?.data)
         )
+    }
+
+    /// The points that can be placed on the time axis: with a time, within a year of the start and
+    /// later than the one before. A single reading far ahead is left out, not all that follow it.
+    private nonisolated static func usablePoints(_ time: [Double?]) -> [(index: Int, seconds: Int)] {
+        let timed = time.enumerated().compactMap { index, value -> (index: Int, seconds: Int)? in
+            guard let value, value >= 0, value < 31_536_000 else { return nil }
+            return (index, Int(value))
+        }
+        var points: [(index: Int, seconds: Int)] = []
+        for (i, point) in timed.enumerated() {
+            let last = points.last?.seconds ?? -1
+            let next = i + 1 < timed.count ? timed[i + 1].seconds : point.seconds
+            if point.seconds > last, next >= point.seconds || next <= last { points.append(point) }
+        }
+        return points
     }
 
     // MARK: - Helpers
