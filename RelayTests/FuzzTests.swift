@@ -101,7 +101,8 @@ struct FuzzTests {
             var lastEnd: [HKQuantityType: Date] = [:]
             var energy = 0.0
             for case let sample as HKQuantitySample in series.samples() {
-                try #require(sample.startDate >= start && sample.endDate <= end && sample.endDate > sample.startDate,
+                // A workout that lasted no time keeps its total distance, in a sample that lasts none either.
+                try #require(sample.startDate >= start && sample.endDate <= end && (sample.endDate > sample.startDate || duration == 0),
                              "sample outside the workout, seed \(seed)")
                 try #require(sample.startDate >= lastEnd[sample.quantityType] ?? start, "samples overlap, seed \(seed)")
                 lastEnd[sample.quantityType] = sample.endDate
