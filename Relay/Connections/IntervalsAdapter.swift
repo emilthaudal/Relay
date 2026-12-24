@@ -162,17 +162,29 @@ actor IntervalsAdapter: WorkoutSource {
     }
 
     /// The points that can be placed on the time axis: with a time, within a year of the start and
-    /// later than the one before. A single reading far ahead is left out, not all that follow it.
+    /// in the longest run of rising times. So stray readings far ahead are left out, not all that follow them.
     private nonisolated static func usablePoints(_ time: [Double?]) -> [(index: Int, seconds: Int)] {
         let timed = time.enumerated().compactMap { index, value -> (index: Int, seconds: Int)? in
             guard let value, value >= 0, value < 31_536_000 else { return nil }
             return (index, Int(value))
         }
+        // From the end: how many points the longest run starting at each one has. `starts[n]` is the latest
+        // time that starts a run of n + 1, so it falls as n grows.
+        var starts: [Int] = []
+        var lengths = [Int](repeating: 0, count: timed.count)
+        for i in timed.indices.reversed() {
+            var low = 0, high = starts.count
+            while low < high {
+                let middle = (low + high) / 2
+                if starts[middle] > timed[i].seconds { low = middle + 1 } else { high = middle }
+            }
+            if low == starts.count { starts.append(timed[i].seconds) } else { starts[low] = timed[i].seconds }
+            lengths[i] = low + 1
+        }
         var points: [(index: Int, seconds: Int)] = []
-        for (i, point) in timed.enumerated() {
-            let last = points.last?.seconds ?? -1
-            let next = i + 1 < timed.count ? timed[i + 1].seconds : point.seconds
-            if point.seconds > last, next >= point.seconds || next <= last { points.append(point) }
+        for (point, length) in zip(timed, lengths)
+        where length == starts.count - points.count && point.seconds > points.last?.seconds ?? -1 {
+            points.append(point)
         }
         return points
     }

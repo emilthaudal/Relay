@@ -76,6 +76,15 @@ struct IntervalsActivityTests {
         #expect(try IntervalsAdapter.parseStreams(Data(json.utf8), startDate: .now)?.time == [0, 1, 3, 4])
     }
 
+    @Test("several stray times in a row don't take the rest of the recording with them", arguments: [0, 30])
+    func strayTimes(before: Int) throws {
+        let time = Array(0..<before) + [900_000, 900_001, 900_002] + Array(before..<60)
+        let json = #"[{"type": "time", "data": \#(time)}, {"type": "heartrate", "data": \#(time)}]"#
+        let streams = try #require(try IntervalsAdapter.parseStreams(Data(json.utf8), startDate: .now))
+        #expect(streams.time == Array(0..<60))
+        #expect(streams.heartRate == (0..<60).map(Double.init))
+    }
+
     @Test("energy too large to count is left out instead of crashing", arguments: ["calories", "icu_joules"])
     func hugeEnergy(field: String) throws {
         let activity = try decode("""
