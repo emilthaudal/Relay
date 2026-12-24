@@ -212,8 +212,13 @@ final class SyncEngine {
 
         // 3. Upload to HealthKit every workout that isn't there yet. Failed ones are tried again,
         // and so are ones left "uploading" when iOS ended the app: only one sync runs at a time.
+        // A failed fetch is still thrown, so the sync doesn't count as done.
+        let fetchFailure = fetchErrors.isEmpty ? nil : AdapterError.fetchFailed(fetchErrors.joined(separator: "\n"))
         guard appState.enabledConnections.contains(.healthKit),
-              appState.autoSyncToHealthKit else { return }
+              appState.autoSyncToHealthKit else {
+            if let fetchFailure { throw fetchFailure }
+            return
+        }
 
         let allRecords = (try? context.fetch(FetchDescriptor<WorkoutRecord>())) ?? []
         let pending = allRecords.filter { record in
@@ -242,9 +247,7 @@ final class SyncEngine {
             lastError = AdapterError.uploadFailed("\(progress.failed) of \(progress.total) workouts weren't saved to Apple Health. Relay tries again at the next sync.")
         }
 
-        if !fetchErrors.isEmpty {
-            throw AdapterError.fetchFailed(fetchErrors.joined(separator: "\n"))
-        }
+        if let fetchFailure { throw fetchFailure }
     }
 
     // MARK: - HealthKit upload
