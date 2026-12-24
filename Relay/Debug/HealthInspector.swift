@@ -90,15 +90,15 @@ final class HealthInspector {
 
     /// Read access for every inspected type. Debug builds only, so it can ask for more than Relay ships with.
     func requestAccess() async throws {
-        var read: Set<HKObjectType> = Set(InspectedType.all.map { $0.type as HKObjectType })
-        read.insert(HKObjectType.workoutType())
-        read.insert(HKSeriesType.workoutRoute())
-        try await store.requestAuthorization(toShare: [], read: read)
+        try await HealthKitAdapter().authenticate(alsoReading: Set(InspectedType.all.map(\.type)))
     }
 
     func workouts(on day: Date) async throws -> [HKWorkout] {
         let start = Calendar.current.startOfDay(for: day)
-        let end = Calendar.current.date(byAdding: .day, value: 1, to: start)!
+        return try await workouts(since: start, until: Calendar.current.date(byAdding: .day, value: 1, to: start)!)
+    }
+
+    func workouts(since start: Date, until end: Date? = nil) async throws -> [HKWorkout] {
         let predicate = HKQuery.predicateForSamples(withStart: start, end: end)
         let descriptor = HKSampleQueryDescriptor(predicates: [.workout(predicate)],
                                                  sortDescriptors: [SortDescriptor(\.startDate)])

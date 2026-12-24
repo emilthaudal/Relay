@@ -40,6 +40,23 @@ final class WorkoutRecord {
     var maxSpeed: Double?               // m/s
     var elevationGain: Double?          // meters
 
+    // MARK: - Trace
+
+    /// Read from Health after a sync (`SyncEngine.loadTraces`). Nil until then, empty when Health has none.
+    var traceValues: [Double]?
+    var traceKindRaw: String?
+
+    var trace: WorkoutTrace? {
+        guard let traceValues, !traceValues.isEmpty, let kind = traceKindRaw.flatMap(WorkoutTrace.Kind.init) else { return nil }
+        return WorkoutTrace(kind: kind, values: traceValues)
+    }
+
+    /// The workout's ID in Health, once it's there.
+    var healthID: UUID? {
+        syncRecords.first { $0.connection == .healthKit && [.source, .synced].contains($0.state) }
+            .flatMap { UUID(uuidString: $0.externalID) }
+    }
+
     // MARK: - Sync records
 
     @Relationship(deleteRule: .cascade, inverse: \SyncRecord.workout)
@@ -62,6 +79,12 @@ final class WorkoutRecord {
 
     var primarySource: ConnectionType? {
         syncRecords.first(where: { $0.isPrimarySource })?.connection
+    }
+
+    /// Where the copy Relay writes to Health comes from. Not the same as `primarySource`:
+    /// Health outranks Intervals.icu for runs, even for a run Health doesn't have.
+    var uploadSource: SyncRecord? {
+        syncRecords.first { $0.connection != .healthKit && $0.state == .source }
     }
 
     // MARK: - Init
@@ -91,12 +114,13 @@ final class WorkoutRecord {
         return String(format: "%04d-%02d", parts.year ?? 0, parts.month ?? 0)
     }
 
-    /// "October 2026" for "2026-10"; records not yet backfilled have an empty key.
+    /// "October" this year, "October 2025" before that; records not yet backfilled have an empty key.
     static func monthTitle(for key: String) -> String {
         let parts = key.split(separator: "-").compactMap { Int($0) }
         guard parts.count == 2,
               let date = Calendar.current.date(from: DateComponents(year: parts[0], month: parts[1]))
         else { return "Earlier" }
-        return date.formatted(.dateTime.month(.wide).year())
+        let isThisYear = Calendar.current.isDate(date, equalTo: .now, toGranularity: .year)
+        return date.formatted(isThisYear ? .dateTime.month(.wide) : .dateTime.month(.wide).year())
     }
 }

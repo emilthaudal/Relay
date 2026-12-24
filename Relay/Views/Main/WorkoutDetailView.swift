@@ -2,7 +2,7 @@
 //  WorkoutDetailView.swift
 //  Relay
 //
-//  Detail sheet for a single WorkoutRecord. Shows metrics and per-connection sync status.
+//  One workout: its curve, its numbers and whether it's in Apple Health.
 //
 
 import SwiftUI
@@ -11,170 +11,139 @@ import SwiftData
 struct WorkoutDetailView: View {
     let workout: WorkoutRecord
 
-    @Environment(\.dismiss) private var dismiss
     @Environment(\.modelContext) private var modelContext
-    @Environment(AppState.self) private var appState
-
     private let engine = SyncEngine.shared
-    @State private var showingExportSheet = false
 
     var body: some View {
-        NavigationStack {
-            List {
-                // Overview
-                Section {
-                    overviewRow
-                }
-
-                // Metrics
-                if hasMetrics {
-                    Section("Metrics") {
-                        metricsRows
-                    }
-                }
-
-                // Sync status per connection
-                Section("Connections") {
-                    if workout.syncRecords.isEmpty {
-                        Text("No sync records yet")
-                            .foregroundStyle(.secondary)
-                    } else {
-                        ForEach(workout.syncRecords, id: \.connectionType) { record in
-                            HStack {
-                                Image(systemName: record.connection.symbolName)
-                                    .foregroundStyle(.secondary)
-                                Text(record.connection.displayName)
-                                Spacer()
-                                SyncStatusBadge(state: record.state)
-                            }
-                        }
-                    }
-                }
-
-                // Export action
-                if !exportDestinations.isEmpty {
-                    Section {
-                        Button {
-                            showingExportSheet = true
-                        } label: {
-                            Label(engine.isSyncing ? "Exporting…" : "Export Workout", systemImage: "square.and.arrow.up")
-                        }
-                        .disabled(engine.isSyncing)
-                    }
-                }
+        ScrollView {
+            VStack(alignment: .leading, spacing: 32) {
+                TwoTone(lead: workout.name.last?.isPunctuation == true ? workout.name : workout.name + ".", rest: subtitle)
+                if let trace = workout.trace { curve(trace) }
+                Text("\(Text(headline.value).font(.system(size: 56, weight: .semibold)).tracking(-2)) \(Text(headline.unit).font(.title3).foregroundStyle(Color.quiet))")
+                numbers
+                status
             }
-            .navigationTitle(workout.name)
-            .navigationBarTitleDisplayMode(.inline)
-            .toolbar {
-                ToolbarItem(placement: .confirmationAction) {
-                    Button("Done") { dismiss() }
-                }
+            .monospacedDigit()
+            .foregroundStyle(Color.ink)
+            .padding(.horizontal, 20)
+            .padding(.vertical, 8)
+        }
+        .background(Color.page)
+        .navigationBarTitleDisplayMode(.inline)
+    }
+
+    private var subtitle: String {
+        let day = workout.startDate.formatted(.dateTime.weekday(.wide).day().month(.wide))
+        return workout.deviceName.map { "\(day), on \($0.capitalizedIfShouting)." } ?? "\(day)."
+    }
+
+    private var headline: (value: String, unit: String) {
+        if let distance = workout.distance, distance > 0 {
+            return ((distance / 1000).formatted(.number.precision(.fractionLength(1))), "km")
+        }
+        return ((workout.duration / 60).formatted(.number.precision(.fractionLength(0))), "min")
+    }
+
+    // MARK: - Curve
+
+    private func curve(_ trace: WorkoutTrace) -> some View {
+        VStack(alignment: .leading, spacing: 12) {
+            let gradient = LinearGradient(colors: [.accentSoft, .accentColor], startPoint: .leading, endPoint: .trailing)
+            ZStack {
+                TraceShape(values: trace.values, closed: true).fill(gradient).opacity(0.18)
+                TraceShape(values: trace.values).stroke(gradient, style: StrokeStyle(lineWidth: 2.5, lineJoin: .round))
             }
-            .confirmationDialog("Export to", isPresented: $showingExportSheet, titleVisibility: .visible) {
-                ForEach(exportDestinations, id: \.self) { destination in
-                    Button(destination.displayName) {
-                        Task {
-                            await engine.exportWorkout(record: workout, to: destination, context: modelContext)
-                        }
-                    }
+            .frame(height: 176)
+            .padding(.horizontal, -20)
+            Text(trace.kind == .power ? "Power from start to finish" : "Heart rate from start to finish")
+                .font(.footnote)
+                .foregroundStyle(Color.quiet)
+        }
+        .accessibilityHidden(true)
+    }
+
+    // MARK: - Numbers
+
+    private var numbers: some View {
+        LazyVGrid(columns: [GridItem(.flexible(), alignment: .leading), GridItem(.flexible(), alignment: .leading)],
+                  alignment: .leading, spacing: 20) {
+            ForEach(metrics, id: \.label) { metric in
+                VStack(alignment: .leading, spacing: 2) {
+                    Text(metric.label).font(.footnote).foregroundStyle(Color.quiet)
+                    Text(metric.value).font(.title3)
                 }
-                Button("Cancel", role: .cancel) {}
+                .accessibilityElement(children: .combine)
             }
         }
     }
 
-    /// Apple Health is the only connection Relay can write to.
-    private var exportDestinations: [ConnectionType] {
-        guard appState.enabledConnections.contains(.healthKit), workout.primarySource != .healthKit else { return [] }
-        return [.healthKit]
-    }
-
-    // MARK: - Subviews
-
-    private var overviewRow: some View {
-        HStack(spacing: 16) {
-            Image(systemName: workout.sportType.symbolName)
-                .font(.largeTitle)
-                .foregroundStyle(.tint)
-            VStack(alignment: .leading, spacing: 2) {
-                Text(workout.sportType.displayName)
-                    .font(.caption).foregroundStyle(.secondary)
-                Text(workout.startDate, style: .date)
-                    .font(.body)
-                Text(formattedDuration(workout.duration))
-                    .font(.body.weight(.medium))
-            }
+    private var metrics: [(label: String, value: String)] {
+        func whole(_ value: Double?, _ unit: String) -> String? {
+            value.flatMap { $0 > 0 ? "\($0.formatted(.number.precision(.fractionLength(0)))) \(unit)" : nil }
         }
-        .padding(.vertical, 4)
+        let isRide = workout.sportType.isCycling
+        let all: [(String, String?)] = [
+            ("Time", workout.duration.shortDuration),
+            (isRide ? "Average speed" : "Average pace", workout.avgSpeed.flatMap { isRide ? speed($0) : pace($0) }),
+            ("Average power", whole(workout.avgPower, "W")),
+            ("Normalized power", whole(workout.normalizedPower, "W")),
+            ("Average heart rate", whole(workout.avgHeartRate, "bpm")),
+            ("Highest heart rate", whole(workout.maxHeartRate, "bpm")),
+            ("Average cadence", whole(workout.avgCadence, isRide ? "rpm" : "spm")),
+            ("Climb", whole(workout.elevationGain, "m")),
+            ("Energy", whole(workout.calories.map(Double.init), "kcal")),
+        ]
+        return all.compactMap { label, value in value.map { (label, $0) } }
     }
+
+    private func speed(_ metersPerSecond: Double) -> String {
+        "\((metersPerSecond * 3.6).formatted(.number.precision(.fractionLength(1)))) km/h"
+    }
+
+    private func pace(_ metersPerSecond: Double) -> String? {
+        guard metersPerSecond > 0 else { return nil }
+        return "\(Duration.seconds(1000 / metersPerSecond).formatted(.time(pattern: .minuteSecond))) /km"
+    }
+
+    // MARK: - Status
+
+    private var healthSync: SyncRecord? { workout.syncRecords.first { $0.connection == .healthKit } }
 
     @ViewBuilder
-    private var metricsRows: some View {
-        if let distance = workout.distance {
-            LabeledContent("Distance", value: String(format: "%.2f km", distance / 1000))
+    private var status: some View {
+        let comesFromIntervals = workout.uploadSource != nil
+        VStack(alignment: .leading, spacing: 20) {
+            Divider().overlay(Color.hairline)
+            switch healthSync?.state {
+            case .source:
+                line("In Apple Health.", comesFromIntervals ? "Another app saved it, so Relay left it alone." : "It was recorded there.")
+            case .synced:
+                line("In Apple Health.", "It came from Intervals.icu.")
+            case .failed:
+                line("Not saved.", healthSync?.errorMessage ?? "Relay tries again at the next sync.")
+                save
+            case .pending, .uploading, nil:
+                line("Not in Apple Health yet.", "Relay saves it at the next sync.")
+                save
+            }
         }
-        if let calories = workout.calories {
-            LabeledContent("Calories", value: "\(calories) kcal")
-        }
-        if let avgHR = workout.avgHeartRate {
-            LabeledContent("Avg Heart Rate", value: String(format: "%.0f bpm", avgHR))
-        }
-        if let maxHR = workout.maxHeartRate {
-            LabeledContent("Max Heart Rate", value: String(format: "%.0f bpm", maxHR))
-        }
-        if let power = workout.avgPower {
-            LabeledContent("Avg Power", value: String(format: "%.0f W", power))
-        }
-        if let power = workout.maxPower {
-            LabeledContent("Max Power", value: String(format: "%.0f W", power))
-        }
-        if let np = workout.normalizedPower {
-            LabeledContent("Normalized Power", value: String(format: "%.0f W", np))
-        }
-        if let cadence = workout.avgCadence {
-            LabeledContent("Avg Cadence", value: String(format: "%.0f rpm", cadence))
-        }
-        if let speed = workout.avgSpeed {
-            let isCycling = [SportType.ride, .virtualRide, .mountainBike].contains(workout.sportType)
-            let label = isCycling ? "Avg Speed" : "Avg Pace"
-            let value = isCycling
-                ? String(format: "%.1f km/h", speed * 3.6)
-                : formattedPace(speed)
-            LabeledContent(label, value: value)
-        }
-        if let speed = workout.maxSpeed {
-            let isCycling = [SportType.ride, .virtualRide, .mountainBike].contains(workout.sportType)
-            LabeledContent(isCycling ? "Max Speed" : "Max Pace",
-                           value: isCycling ? String(format: "%.1f km/h", speed * 3.6) : formattedPace(speed))
-        }
-        if let elevation = workout.elevationGain {
-            LabeledContent("Elevation Gain", value: String(format: "%.0f m", elevation))
-        }
+        .padding(.top, 8)
     }
 
-    private var hasMetrics: Bool {
-        workout.distance != nil ||
-        workout.calories != nil ||
-        workout.avgHeartRate != nil ||
-        workout.avgPower != nil ||
-        workout.maxPower != nil ||
-        workout.normalizedPower != nil
+    private func line(_ lead: String, _ rest: String) -> some View {
+        Text("\(Text(lead).foregroundStyle(Color.ink)) \(Text(rest).foregroundStyle(Color.quiet))")
     }
 
-    private func formattedDuration(_ seconds: TimeInterval) -> String {
-        let h = Int(seconds) / 3600
-        let m = (Int(seconds) % 3600) / 60
-        let s = Int(seconds) % 60
-        if h > 0 { return String(format: "%d:%02d:%02d", h, m, s) }
-        return String(format: "%d:%02d", m, s)
+    private var save: some View {
+        PrimaryButton(title: "Save now", isBusy: engine.isSyncing) {
+            Task { await engine.exportWorkout(record: workout, to: .healthKit, context: modelContext) }
+        }
     }
+}
 
-    /// Formats m/s as min/km pace string, e.g. "4:32 /km"
-    private func formattedPace(_ metersPerSecond: Double) -> String {
-        guard metersPerSecond > 0 else { return "—" }
-        let secondsPerKm = 1000.0 / metersPerSecond
-        let mins = Int(secondsPerKm) / 60
-        let secs = Int(secondsPerKm) % 60
-        return String(format: "%d:%02d /km", mins, secs)
+private extension String {
+    /// Intervals.icu reports some devices in capitals: "ZWIFT", "HAMMERHEAD Karoo".
+    var capitalizedIfShouting: String {
+        split(separator: " ").map { $0.count > 3 && $0.allSatisfy { $0.isUppercase } ? $0.capitalized : String($0) }.joined(separator: " ")
     }
 }

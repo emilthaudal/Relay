@@ -57,6 +57,11 @@ struct IntervalsActivityTests {
         #expect(try #require(activity.toNormalized(athleteTimeZone: nil)).isTrainer)
     }
 
+    @Test("an activity without a time stream has no streams", arguments: ["[]", #"[{"type": "heartrate", "data": [120, 121]}]"#])
+    func noStreams(json: String) throws {
+        #expect(try IntervalsAdapter.parseStreams(Data(json.utf8), startDate: .now)?.time == nil)
+    }
+
     @Test("an Apple Watch recording is skipped because it already lives in Health, but isn't a Strava stub")
     func appleWatch() throws {
         let activity = try decode("""

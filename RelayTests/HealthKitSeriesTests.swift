@@ -76,6 +76,44 @@ struct HealthKitSeriesTests {
         #expect(s.metadata()[HKMetadataKeyWeatherTemperature] == nil)
     }
 
+    @Test("a hole in the recording is a pause, and no sample spans it")
+    func pause() {
+        let streams = ActivityStreams(startDate: start, time: Array(0..<30) + Array(630..<660),
+                                      distance: (0..<60).map { Double($0) * 5 })
+        let workout = NormalizedWorkout(externalID: "i1", source: .intervals, startDate: start, duration: 660,
+                                        sportType: .ride, name: "Test", calories: 100)
+        let series = HealthKitSeries(streams: streams, workout: workout, workoutEnd: start.addingTimeInterval(660))
+        let events = series.pauseEvents()
+        #expect(events.map(\.type) == [.pause, .resume])
+        #expect(events.map { $0.dateInterval.start.timeIntervalSince(start) } == [30, 630])
+        let samples = series.samples()
+        #expect(samples.allSatisfy { $0.endDate.timeIntervalSince($0.startDate) <= 10 })
+        #expect(abs(quantities(samples, .activeEnergyBurned, unit: .kilocalorie()).reduce(0, +) - 100) < 0.001)
+    }
+
+    @Test("a few dropped readings aren't a pause")
+    func droppedReadings() {
+        let streams = ActivityStreams(startDate: start, time: [0, 1, 7, 8])
+        let workout = NormalizedWorkout(externalID: "i1", source: .intervals, startDate: start, duration: 8,
+                                        sportType: .ride, name: "Test")
+        #expect(HealthKitSeries(streams: streams, workout: workout, workoutEnd: start.addingTimeInterval(8)).pauseEvents().isEmpty)
+    }
+
+    @Test("coasting is left out of cadence")
+    func coasting() {
+        let s = series(sport: .ride, seconds: 3) { $0.cadence = [90, 0, 80] }
+        #expect(quantities(s.samples(), .cyclingCadence, unit: .count().unitDivided(by: .minute())) == [90, 80])
+    }
+
+    @Test("total distance is kept when there's no distance stream")
+    func distanceWithoutStream() {
+        let streams = ActivityStreams(startDate: start, time: Array(0..<60), heartRate: Array(repeating: 120, count: 60))
+        let workout = NormalizedWorkout(externalID: "i1", source: .intervals, startDate: start, duration: 60,
+                                        sportType: .ride, name: "Test", distance: 500)
+        let samples = HealthKitSeries(streams: streams, workout: workout, workoutEnd: start.addingTimeInterval(60)).samples()
+        #expect(quantities(samples, .distanceCycling, unit: .meter()) == [500])
+    }
+
     @Test("indoor rides get no route, even with coordinates")
     func indoorNoRoute() {
         let s = series(sport: .virtualRide, isTrainer: true, seconds: 2) {

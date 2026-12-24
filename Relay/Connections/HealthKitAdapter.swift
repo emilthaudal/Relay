@@ -10,7 +10,7 @@ import CoreLocation
 import Foundation
 @preconcurrency import HealthKit
 
-actor HealthKitAdapter: ConnectionAdapter {
+actor HealthKitAdapter: WorkoutStore {
 
     let connectionType: ConnectionType = .healthKit
 
@@ -27,6 +27,10 @@ actor HealthKitAdapter: ConnectionAdapter {
     }
 
     func authenticate() async throws {
+        try await authenticate(alsoReading: [])
+    }
+
+    func authenticate(alsoReading extraTypes: Set<HKObjectType>) async throws {
         guard HKHealthStore.isHealthDataAvailable() else {
             throw AdapterError.unavailable("HealthKit is not available on this device")
         }
@@ -45,6 +49,7 @@ actor HealthKitAdapter: ConnectionAdapter {
         ]
         let readTypes: Set<HKObjectType> = Set(quantityTypes.map { HKQuantityType($0) as HKObjectType })
             .union([HKObjectType.workoutType(), HKSeriesType.workoutRoute()])
+            .union(extraTypes)
         let writeTypes: Set<HKSampleType> = Set((quantityTypes + Self.writeOnlyTypes).map { HKQuantityType($0) as HKSampleType })
             .union([HKObjectType.workoutType(), HKSeriesType.workoutRoute()])
 
@@ -94,72 +99,41 @@ actor HealthKitAdapter: ConnectionAdapter {
             store.execute(query)
         }
 
-        var workouts = hkWorkouts.map { $0.toNormalized() }
-        for i in workouts.indices {
-            if let gain = await elevationGain(for: hkWorkouts[i]) {
-                workouts[i].elevationGain = gain
-            }
-        }
-        return workouts
+        return hkWorkouts.map { $0.toNormalized() }
     }
 
-    // MARK: - Elevation via GPS route
-
-    private func elevationGain(for workout: HKWorkout) async -> Double? {
-        let routes: [HKWorkoutRoute]
-        do {
-            routes = try await withCheckedThrowingContinuation { continuation in
-                let predicate = HKQuery.predicateForObjects(from: workout)
-                let query = HKSampleQuery(
-                    sampleType: HKSeriesType.workoutRoute(),
-                    predicate: predicate,
-                    limit: HKObjectQueryNoLimit,
-                    sortDescriptors: nil
-                ) { _, samples, error in
-                    if let error { continuation.resume(throwing: error) }
-                    else { continuation.resume(returning: (samples as? [HKWorkoutRoute]) ?? []) }
-                }
-                store.execute(query)
-            }
-        } catch {
-            return nil
-        }
-
-        guard !routes.isEmpty else { return nil }
-
-        var totalGain = 0.0
-        for route in routes {
-            guard let locations = try? await routeLocations(for: route), locations.count > 1 else { continue }
-            var prev = locations[0].altitude
-            for loc in locations.dropFirst() {
-                let delta = loc.altitude - prev
-                if delta > 0 { totalGain += delta }
-                prev = loc.altitude
-            }
-        }
-
-        return totalGain > 0 ? totalGain : nil
+    func workouts(startingNear date: Date, tolerance: TimeInterval) async throws -> [NormalizedWorkout] {
+        let predicate = HKQuery.predicateForSamples(withStart: date.addingTimeInterval(-tolerance),
+                                                    end: date.addingTimeInterval(tolerance), options: .strictStartDate)
+        return try await HKSampleQueryDescriptor(predicates: [.workout(predicate)], sortDescriptors: [])
+            .result(for: store)
+            .map { $0.toNormalized() }
     }
 
-    private func routeLocations(for route: HKWorkoutRoute) async throws -> [CLLocation] {
-        try await withCheckedThrowingContinuation { continuation in
-            var collected: [CLLocation] = []
-            var resumed = false
-            let query = HKWorkoutRouteQuery(route: route) { _, locations, done, error in
-                guard !resumed else { return }
-                if let error {
-                    resumed = true
-                    continuation.resume(throwing: error)
-                    return
-                }
-                if let locs = locations { collected.append(contentsOf: locs) }
-                if done {
-                    resumed = true
-                    continuation.resume(returning: collected)
-                }
-            }
-            store.execute(query)
+    // MARK: - Trace
+
+    func trace(of workoutID: UUID) async throws -> WorkoutTrace? {
+        let byID = HKSamplePredicate.workout(HKQuery.predicateForObject(with: workoutID))
+        guard let workout = try await HKSampleQueryDescriptor(predicates: [byID], sortDescriptors: [], limit: 1)
+            .result(for: store).first else { return nil }
+
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        var candidates: [(WorkoutTrace.Kind, HKQuantityTypeIdentifier, HKUnit)] = [(.heartRate, .heartRate, bpm)]
+        if workout.workoutActivityType == .cycling { candidates.insert((.power, .cyclingPower, .watt()), at: 0) }
+
+        let length = workout.endDate.timeIntervalSince(workout.startDate)
+        let step = max(1, Int((length / Double(WorkoutTrace.points)).rounded(.up)))
+        for (kind, identifier, unit) in candidates {
+            let collection = try await HKStatisticsCollectionQueryDescriptor(
+                predicate: .quantitySample(type: HKQuantityType(identifier), predicate: HKQuery.predicateForObjects(from: workout)),
+                options: .discreteAverage,
+                anchorDate: workout.startDate,
+                intervalComponents: DateComponents(second: step)
+            ).result(for: store)
+            let values = collection.statistics().compactMap { $0.averageQuantity()?.doubleValue(for: unit) }
+            if values.count >= 8 { return WorkoutTrace(kind: kind, values: values) }
         }
+        return nil
     }
 
     // MARK: - Upload (aggregate stats — single sample per metric spanning full workout)
@@ -175,7 +149,7 @@ actor HealthKitAdapter: ConnectionAdapter {
     func uploadWithStreams(_ workout: NormalizedWorkout, streams: ActivityStreams) async throws -> String {
         let end = workout.startDate.addingTimeInterval(workout.duration)
         let series = HealthKitSeries(streams: streams, workout: workout, workoutEnd: end)
-        return try await save(workout, samples: series.samples(), events: series.lapEvents(),
+        return try await save(workout, samples: series.samples(), events: series.lapEvents() + series.pauseEvents(),
                               locations: series.locations(), extraMetadata: series.metadata())
     }
 
@@ -420,7 +394,10 @@ private extension HKWorkout {
             startDate: startDate,
             duration: duration,
             sportType: workoutActivityType.relaySportType,
-            name: metadata?[HKMetadataKeyWorkoutBrandName] as? String ?? workoutActivityType.relaySportType.displayName,
+            // "Title" is where RunGap keeps the name.
+            name: ["RelayWorkoutName", HKMetadataKeyWorkoutBrandName, "Title"].lazy
+                .compactMap { self.metadata?[$0] as? String }
+                .first { !$0.isEmpty } ?? workoutActivityType.relaySportType.displayName,
             isTrainer: metadata?[HKMetadataKeyIndoorWorkout] as? Bool ?? false,
             distance: distance,
             calories: calories ?? nil,
@@ -430,7 +407,8 @@ private extension HKWorkout {
             maxPower: maxPower,
             avgCadence: avgCadence,
             avgSpeed: avgSpeed,
-            maxSpeed: maxSpeed
+            maxSpeed: maxSpeed,
+            elevationGain: (metadata?[HKMetadataKeyElevationAscended] as? HKQuantity)?.doubleValue(for: .meter())
         )
     }
 }

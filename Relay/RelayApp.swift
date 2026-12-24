@@ -15,7 +15,11 @@ struct RelayApp: App {
 
     init() {
         let schema = Schema([WorkoutRecord.self, SyncRecord.self, AppState.self])
+        #if DEBUG
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: DemoData.count > 0)
+        #else
         let config = ModelConfiguration(schema: schema)
+        #endif
         do {
             container = try ModelContainer(for: schema, configurations: config)
         } catch {
@@ -37,8 +41,9 @@ struct RelayApp: App {
         }
 
         #if DEBUG
-        IntervalsAdapter.seedCredentialsFromBundleIfNeeded()
+        if DemoData.count > 0 { DemoData.fill(container.mainContext) }
         #endif
+        KeychainHelper.allowReadingWhileLocked()
 
         #if os(iOS)
         BackgroundSyncTask.shared.registerHandlers(container: container)
@@ -69,15 +74,15 @@ private struct RootView: View {
     var body: some View {
         Group {
             if let appState {
-                if appState.onboardingCompleted {
-                    MainTabView()
+                if appState.onboardingCompleted, !showsOnboarding {
+                    WorkoutListView()
                         .environment(appState)
                 } else {
-                    OnboardingWelcomeView()
+                    OnboardingView()
                         .environment(appState)
                 }
             } else {
-                ProgressView("Loading…")
+                Color.page
                     .onAppear { ensureAppState() }
             }
         }
@@ -93,12 +98,29 @@ private struct RootView: View {
                 break
             }
         }
+        #if DEBUG
+        .task(id: appState == nil) {
+            if let appState { await Autopilot.run(appState: appState, context: modelContext) }
+        }
+        #endif
         .onChange(of: appState?.onboardingCompleted) { _, completed in
             if completed == true { syncIfStale() }
         }
     }
 
+    /// For screenshots: `-relay-screen onboarding`.
+    private var showsOnboarding: Bool {
+        #if DEBUG
+        UserDefaults.standard.string(forKey: "relay-screen") == "onboarding"
+        #else
+        false
+        #endif
+    }
+
     private func syncIfStale() {
+        #if DEBUG
+        if Autopilot.isActive { return }
+        #endif
         guard let appState, appState.onboardingCompleted else { return }
         if let last = appState.lastSyncDate, Date().timeIntervalSince(last) < foregroundSyncInterval { return }
         Task {

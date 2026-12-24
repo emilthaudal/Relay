@@ -25,13 +25,30 @@ cd Relay
 open Relay.xcodeproj
 ```
 
-Select any iPhone simulator, press **Cmd+R**. The app will launch into the onboarding wizard.
+`-relay-demo 40` as a launch argument opens Relay with made-up workouts. [DESIGN.md](DESIGN.md) describes how it should look.
+
+Select any iPhone simulator, press **Cmd+R**. The app opens with its setup.
 
 ### Intervals.icu setup
 
-In the app: Settings → Manage Connections → Intervals.icu, then enter your athlete ID and API key (intervals.icu → Settings → Developer).
+In the app: Settings → Intervals.icu → Connect, then enter your athlete ID and API key (intervals.icu → Settings → Developer).
 
-For Debug builds you can skip that: copy `Relay/Secrets.xcconfig.template` to `Relay/Secrets.xcconfig` and fill it in. Debug builds seed the Keychain from it on launch. Release builds never contain it.
+### Checking what ends up in Health
+
+```sh
+cp Config/Secrets.xcconfig.template Config/Secrets.xcconfig   # once, then fill it in
+scripts/verify-health.sh 365
+```
+
+This syncs a year of your real rides into a new simulator's Apple Health, reads them back, and compares each one with Intervals.icu: points and averages per data type, distance, energy, duration and route. It takes about 5 minutes and opens the simulator to answer the Health permission sheet. The credentials are passed at launch and never built into the app.
+
+### Installing on an iPhone without a paid account
+
+```sh
+scripts/install-iphone.sh "My iPhone"
+```
+
+With a free account the app stops opening after 7 days. Run the script again before then.
 
 ### Comparing with RunGap or another app
 
@@ -44,7 +61,9 @@ Use a test device, or delete one copy between runs: Relay skips a workout that's
 
 ### Background sync
 
-Relay syncs when opened (if the last sync is more than 15 minutes old) and in the background through `BGAppRefreshTask` (`emtb.Relay.refresh`, declared in `Config/Relay-Info.plist`). iOS decides when background refresh runs.
+Relay syncs when opened (if the last sync is more than 15 minutes old) and in the background through `BGAppRefreshTask` (`emtb.Relay.refresh`, declared in `Config/Relay-Info.plist`). iOS decides when background refresh runs. While the phone is locked iOS closes Apple Health, so Relay asks to be woken again 10 minutes later.
+
+A workout whose data couldn't be read, or whose sync was cut short, isn't saved half-finished. It stays queued and the next sync tries again.
 
 **Sync Historical Workouts** runs as a `BGContinuedProcessingTask` (`emtb.Relay.historical.<uuid>`, permitted as `emtb.Relay.historical.*`). It keeps running after you leave the app, and iOS shows its progress as a Live Activity. If iOS won't start the task right away, the sync runs in the app instead. To trigger it from the debugger, pause the app and run:
 
@@ -82,16 +101,16 @@ Relay/
 ├── Connections/         ConnectionAdapter protocol + one file per platform
 ├── Engine/              SyncEngine, WorkoutMatcher, WorkoutMerger, SourcePriority
 ├── Background/          BGAppRefreshTask registration and handler
-├── Debug/               Health Inspector (Debug builds only)
+├── Debug/               Health Inspector and launch-argument autopilot (Debug builds only)
 └── Views/
-    ├── Main/            WorkoutListView, WorkoutDetailView, MainTabView
-    ├── Onboarding/      5-step onboarding wizard
+    ├── Main/            WorkoutListView, WorkoutDetailView
+    ├── Onboarding/      OnboardingView, three steps on one screen
     └── Settings/        SettingsView, ConnectionsSettingsView, SourcePrioritySettingsView
 ```
 
 ## CI / CD
 
-A GitHub Actions workflow runs on every push and pull request to `main`. It builds the project for testing against the iOS simulator.
+A GitHub Actions workflow runs the unit tests on every push and pull request to `main`.
 
 To run tests locally:
 
@@ -103,7 +122,7 @@ xcodebuild test \
   -only-testing:RelayTests
 ```
 
-`RelayUITests` has no tests yet, and its empty bundle fails to load, hence `-only-testing`.
+`RelayUITests` only answers the Health permission sheet for `scripts/verify-health.sh`, hence `-only-testing`.
 
 ## Known Limitations
 
@@ -123,6 +142,7 @@ xcodebuild test \
 | latlng, altitude | GPS route (outdoor only) |
 | temp | weather temperature, the average (outdoor only) |
 | laps (`icu_intervals`) | lap events |
+| gaps of 10 s or more in `time` | pauses, which Health leaves out of the duration |
 
 ## Issue Tracking
 

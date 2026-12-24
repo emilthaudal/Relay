@@ -11,6 +11,7 @@
 import BackgroundTasks
 import Foundation
 import SwiftData
+import UIKit
 
 final class BackgroundSyncTask {
 
@@ -23,6 +24,8 @@ final class BackgroundSyncTask {
 
     /// iOS decides when the task actually runs; this is only the earliest time.
     private let minimumInterval: TimeInterval = 30 * 60
+    /// Sooner, when the last try found the phone locked.
+    private let lockedRetryInterval: TimeInterval = 10 * 60
 
     private var container: ModelContainer?
 
@@ -45,9 +48,12 @@ final class BackgroundSyncTask {
         }
     }
 
-    func scheduleNextRefresh() {
+    func scheduleNextRefresh(after interval: TimeInterval? = nil) {
+        #if DEBUG
+        if Autopilot.isActive { return }
+        #endif
         let request = BGAppRefreshTaskRequest(identifier: Self.identifier)
-        request.earliestBeginDate = Date(timeIntervalSinceNow: minimumInterval)
+        request.earliestBeginDate = Date(timeIntervalSinceNow: interval ?? minimumInterval)
         Task {
             do {
                 try await BGTaskScheduler.shared.submitTaskRequest(request)
@@ -110,7 +116,7 @@ final class BackgroundSyncTask {
             let engine = SyncEngine.shared
             await engine.syncHistorical(appState: appState, context: container.mainContext, days: days) { update in
                 task.progress.totalUnitCount = Int64(update.total + 1)
-                task.progress.completedUnitCount = Int64(update.saved + 1)
+                task.progress.completedUnitCount = Int64(update.done + 1)
                 let subtitle = update.total == 0
                     ? "Everything is already in Apple Health"
                     : "\(update.saved) of \(update.total) saved to Apple Health"
@@ -133,6 +139,12 @@ final class BackgroundSyncTask {
     // MARK: - Task handler
 
     private func handle(task: BGAppRefreshTask) {
+        // Health can't be read while the phone is locked, so Relay couldn't tell what's already there.
+        guard UIApplication.shared.isProtectedDataAvailable else {
+            scheduleNextRefresh(after: lockedRetryInterval)
+            task.setTaskCompleted(success: true)
+            return
+        }
         scheduleNextRefresh()
 
         guard let container else {
