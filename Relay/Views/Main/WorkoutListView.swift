@@ -96,7 +96,8 @@ private struct SyncStatusView: View {
     let connect: () -> Void
     @Environment(AppState.self) private var appState
     @Query(filter: #Predicate<SyncRecord> { $0.stateRaw == "failed" }) private var failed: [SyncRecord]
-    @Query(filter: #Predicate<SyncRecord> { $0.stateRaw == "pending" }) private var waiting: [SyncRecord]
+    // An upload that was cut off stays "uploading" until the next sync.
+    @Query(filter: #Predicate<SyncRecord> { $0.stateRaw == "pending" || $0.stateRaw == "uploading" }) private var waiting: [SyncRecord]
 
     private var isConnected: Bool { appState.enabledConnections.isSuperset(of: [.healthKit, .intervals]) }
 
@@ -171,10 +172,18 @@ private struct MonthHeader: View {
     var body: some View {
         let distance = workouts.reduce(0) { $0 + ($1.distance ?? 0) }
         let duration = workouts.reduce(0) { $0 + $1.duration }
-        HStack(alignment: .firstTextBaseline) {
-            Text(WorkoutRecord.monthTitle(for: key)).foregroundStyle(Color.quiet)
-            Spacer()
-            Text(distance > 0 ? distance.kilometers : duration.shortDuration).foregroundStyle(Color.ink)
+        let title = Text(WorkoutRecord.monthTitle(for: key)).foregroundStyle(Color.quiet)
+        let total = Text(distance > 0 ? distance.kilometers : duration.shortDuration).foregroundStyle(Color.ink)
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .firstTextBaseline) {
+                title
+                Spacer()
+                total
+            }
+            VStack(alignment: .leading) {
+                title
+                total
+            }
         }
         .font(.title3.weight(.semibold))
         .monospacedDigit()
@@ -189,13 +198,14 @@ private struct MonthHeader: View {
 
 private struct WorkoutRow: View {
     let workout: WorkoutRecord
+    @Environment(\.dynamicTypeSize) private var textSize
 
     var body: some View {
         HStack(spacing: 16) {
             VStack(alignment: .leading, spacing: 2) {
                 Text(workout.name)
                     .foregroundStyle(Color.ink)
-                    .lineLimit(1)
+                    .lineLimit(textSize.isAccessibilitySize ? 3 : 1)
                 Text(details)
                     .font(.footnote)
                     .foregroundStyle(Color.quiet)
