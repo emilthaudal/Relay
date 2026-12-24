@@ -110,6 +110,32 @@ actor HealthKitAdapter: WorkoutStore {
             .map { $0.toNormalized() }
     }
 
+    // MARK: - Trace
+
+    func trace(of workoutID: UUID) async throws -> WorkoutTrace? {
+        let byID = HKSamplePredicate.workout(HKQuery.predicateForObject(with: workoutID))
+        guard let workout = try await HKSampleQueryDescriptor(predicates: [byID], sortDescriptors: [], limit: 1)
+            .result(for: store).first else { return nil }
+
+        let bpm = HKUnit.count().unitDivided(by: .minute())
+        var candidates: [(WorkoutTrace.Kind, HKQuantityTypeIdentifier, HKUnit)] = [(.heartRate, .heartRate, bpm)]
+        if workout.workoutActivityType == .cycling { candidates.insert((.power, .cyclingPower, .watt()), at: 0) }
+
+        let length = workout.endDate.timeIntervalSince(workout.startDate)
+        let step = max(1, Int((length / Double(WorkoutTrace.points)).rounded(.up)))
+        for (kind, identifier, unit) in candidates {
+            let collection = try await HKStatisticsCollectionQueryDescriptor(
+                predicate: .quantitySample(type: HKQuantityType(identifier), predicate: HKQuery.predicateForObjects(from: workout)),
+                options: .discreteAverage,
+                anchorDate: workout.startDate,
+                intervalComponents: DateComponents(second: step)
+            ).result(for: store)
+            let values = collection.statistics().compactMap { $0.averageQuantity()?.doubleValue(for: unit) }
+            if values.count >= 8 { return WorkoutTrace(kind: kind, values: values) }
+        }
+        return nil
+    }
+
     // MARK: - Upload (aggregate stats — single sample per metric spanning full workout)
 
     func upload(_ workout: NormalizedWorkout) async throws -> String {

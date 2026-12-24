@@ -7,26 +7,7 @@
 
 import SwiftUI
 
-struct ConnectionsSettingsView: View {
-    @Environment(AppState.self) private var appState
-
-    var body: some View {
-        Form {
-            Section {
-                ForEach(ConnectionType.allCases.filter { $0.isAvailable }) { connection in
-                    SettingsConnectionRow(connection: connection)
-                        .environment(appState)
-                }
-            }
-        }
-        .navigationTitle("Connections")
-        .navigationBarTitleDisplayMode(.inline)
-    }
-}
-
-// MARK: - Settings Connection Row
-
-private struct SettingsConnectionRow: View {
+struct SettingsConnectionRow: View {
     let connection: ConnectionType
     @Environment(AppState.self) private var appState
 
@@ -40,20 +21,15 @@ private struct SettingsConnectionRow: View {
 
     var body: some View {
         HStack(spacing: 12) {
-            Image(systemName: connection.symbolName)
-                .font(.title3)
-                .foregroundStyle(isEnabled ? AnyShapeStyle(.tint) : AnyShapeStyle(.secondary))
-                .frame(width: 28)
-
             VStack(alignment: .leading, spacing: 2) {
                 Text(connection.displayName)
                     .font(.body)
                 if let error = errorMessage {
-                    Text(error).font(.caption2).foregroundStyle(.red)
+                    Text(error).font(.footnote).foregroundStyle(Color.problem)
                 } else {
                     Text(isEnabled ? "Connected" : "Not connected")
-                        .font(.caption)
-                        .foregroundStyle(isEnabled ? .green : .secondary)
+                        .font(.footnote)
+                        .foregroundStyle(Color.quiet)
                 }
             }
 
@@ -62,14 +38,14 @@ private struct SettingsConnectionRow: View {
             if isConnecting {
                 ProgressView().controlSize(.small)
             } else if isEnabled {
-                Button("Disconnect", role: .destructive) { disconnect() }
-                    .font(.caption.weight(.medium))
+                Button("Disconnect") { disconnect() }
+                    .buttonStyle(.borderless)
+                    .tint(.quiet)
             } else {
                 Button("Connect") { connect() }
-                    .font(.caption.weight(.semibold))
+                    .buttonStyle(.borderless)
             }
         }
-        .padding(.vertical, 4)
         .sheet(isPresented: $showIntervalsSheet) {
             IntervalsCredentialsView(onConnected: {
                 appState.enabledConnections.insert(.intervals)
@@ -149,15 +125,13 @@ struct IntervalsCredentialsView: View {
                 } header: {
                     Text("Intervals.icu")
                 } footer: {
-                    Text("Find your API key at intervals.icu → Profile → API Key.")
-                        .font(.caption)
+                    Text("You'll find both at intervals.icu, under Settings → Developer Settings.")
                 }
 
                 if let error = errorMessage {
                     Section {
                         Text(error)
-                            .foregroundStyle(.red)
-                            .font(.caption)
+                            .foregroundStyle(Color.problem)
                     }
                 }
             }

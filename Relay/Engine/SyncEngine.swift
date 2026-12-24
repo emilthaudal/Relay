@@ -112,6 +112,35 @@ final class SyncEngine {
                   onProgress: onProgress)
     }
 
+    /// Reads the curve of every workout that has none yet, newest first. Stops when Health can't be
+    /// read, such as when the phone locks; the next call goes on from there.
+    func loadTraces(context: ModelContext) async {
+        var descriptor = FetchDescriptor<WorkoutRecord>(predicate: #Predicate { $0.traceValues == nil },
+                                                        sortBy: [SortDescriptor(\.startDate, order: .reverse)])
+        descriptor.relationshipKeyPathsForPrefetching = [\.syncRecords]
+        defer { try? context.save() }
+        for record in (try? context.fetch(descriptor)) ?? [] {
+            guard let id = record.healthID else { continue }
+            if Task.isCancelled { return }
+            do {
+                let trace = try await healthKit.trace(of: id)
+                record.traceKindRaw = trace?.kind.rawValue
+                record.traceValues = trace?.values ?? []
+            } catch {
+                return
+            }
+        }
+    }
+
+    #if DEBUG
+    /// Shows a sync in progress, for screenshots.
+    func pretend(_ progress: SyncProgress?, error: Error? = nil) {
+        isSyncing = progress != nil
+        self.progress = progress
+        lastError = error
+    }
+    #endif
+
     // MARK: - Core logic
 
     private func run(since: Date, appState: AppState, context: ModelContext,

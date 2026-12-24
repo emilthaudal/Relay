@@ -45,4 +45,6 @@ protocol WorkoutStore: ConnectionAdapter {
     /// Workouts from any app that start within `tolerance` of `date`.
     func workouts(startingNear date: Date, tolerance: TimeInterval) async throws -> [NormalizedWorkout]
     func uploadWithStreams(_ workout: NormalizedWorkout, streams: ActivityStreams) async throws -> String
+    /// Nil when the workout has neither power nor heart rate, or is no longer in Health.
+    func trace(of workoutID: UUID) async throws -> WorkoutTrace?
 }

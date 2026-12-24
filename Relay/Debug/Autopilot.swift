@@ -122,6 +122,7 @@ private actor ReadOnlyHealth: WorkoutStore {
     func workouts(startingNear date: Date, tolerance: TimeInterval) async throws -> [NormalizedWorkout] {
         try await health.workouts(startingNear: date, tolerance: tolerance)
     }
+    func trace(of workoutID: UUID) async throws -> WorkoutTrace? { nil }
     func upload(_ workout: NormalizedWorkout) async throws -> String { note(workout) }
     func uploadWithStreams(_ workout: NormalizedWorkout, streams: ActivityStreams) async throws -> String { note(workout) }
 

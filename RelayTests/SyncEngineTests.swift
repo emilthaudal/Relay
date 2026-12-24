@@ -50,6 +50,11 @@ private actor StubHealth: WorkoutStore {
     func fetchWorkouts(since date: Date) -> [NormalizedWorkout] { [] }
     func earliestReadableWorkoutDate() -> Date? { nil }
     func workouts(startingNear date: Date, tolerance: TimeInterval) throws -> [NormalizedWorkout] { try nearby.get() }
+    private(set) var tracesRead: [UUID] = []
+    func trace(of workoutID: UUID) -> WorkoutTrace? {
+        tracesRead.append(workoutID)
+        return tracesRead.count == 1 ? WorkoutTrace(kind: .power, values: [1, 2]) : nil
+    }
     func upload(_ workout: NormalizedWorkout) -> String {
         writes.append(.totals(workout.externalID))
         return "hk"
@@ -125,6 +130,25 @@ struct SyncEngineTests {
         await SyncEngine(healthKit: health, intervals: intervals)
             .syncHistorical(appState: appState, context: container.mainContext, days: 30) { last = $0 }
         #expect(last == .init(saved: 0, failed: 1, total: 1))
+    }
+
+    @Test("curves are read once, newest first, and only for workouts in Health")
+    func traces() async throws {
+        let context = container.mainContext
+        let ids = [UUID(), UUID()]
+        for (day, id) in [ids[0].uuidString, ids[1].uuidString, ""].enumerated() {
+            let record = WorkoutRecord(startDate: start.addingTimeInterval(Double(day) * 86400), duration: 60, sportType: .ride, name: "Test")
+            context.insert(record)
+            let sync = SyncRecord(connection: .healthKit, externalID: id, state: id.isEmpty ? .pending : .source)
+            sync.workout = record
+            context.insert(sync)
+        }
+        let engine = SyncEngine(healthKit: health, intervals: StubIntervals([], streams: .success(nil)))
+        await engine.loadTraces(context: context)
+        await engine.loadTraces(context: context)
+        #expect(await health.tracesRead == [ids[1], ids[0]])
+        let records = try context.fetch(FetchDescriptor<WorkoutRecord>(sortBy: [SortDescriptor(\.startDate)]))
+        #expect(records.map(\.trace?.values) == [nil, [1, 2], nil])
     }
 
     @Test("a workout left uploading when iOS ended the app is picked up again")

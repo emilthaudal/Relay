@@ -25,11 +25,13 @@ cd Relay
 open Relay.xcodeproj
 ```
 
-Select any iPhone simulator, press **Cmd+R**. The app will launch into the onboarding wizard.
+`-relay-demo 40` as a launch argument opens Relay with made-up workouts. [DESIGN.md](DESIGN.md) describes how it should look.
+
+Select any iPhone simulator, press **Cmd+R**. The app opens with its setup.
 
 ### Intervals.icu setup
 
-In the app: Settings → Manage Connections → Intervals.icu, then enter your athlete ID and API key (intervals.icu → Settings → Developer).
+In the app: Settings → Intervals.icu → Connect, then enter your athlete ID and API key (intervals.icu → Settings → Developer).
 
 ### Checking what ends up in Health
 
@@ -101,8 +103,8 @@ Relay/
 ├── Background/          BGAppRefreshTask registration and handler
 ├── Debug/               Health Inspector and launch-argument autopilot (Debug builds only)
 └── Views/
-    ├── Main/            WorkoutListView, WorkoutDetailView, MainTabView
-    ├── Onboarding/      5-step onboarding wizard
+    ├── Main/            WorkoutListView, WorkoutDetailView
+    ├── Onboarding/      OnboardingView, three steps on one screen
     └── Settings/        SettingsView, ConnectionsSettingsView, SourcePrioritySettingsView
 ```
 

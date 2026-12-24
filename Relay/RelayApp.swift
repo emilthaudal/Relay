@@ -15,7 +15,11 @@ struct RelayApp: App {
 
     init() {
         let schema = Schema([WorkoutRecord.self, SyncRecord.self, AppState.self])
+        #if DEBUG
+        let config = ModelConfiguration(schema: schema, isStoredInMemoryOnly: DemoData.count > 0)
+        #else
         let config = ModelConfiguration(schema: schema)
+        #endif
         do {
             container = try ModelContainer(for: schema, configurations: config)
         } catch {
@@ -36,6 +40,9 @@ struct RelayApp: App {
             }
         }
 
+        #if DEBUG
+        if DemoData.count > 0 { DemoData.fill(container.mainContext) }
+        #endif
         KeychainHelper.allowReadingWhileLocked()
 
         #if os(iOS)
@@ -67,15 +74,15 @@ private struct RootView: View {
     var body: some View {
         Group {
             if let appState {
-                if appState.onboardingCompleted {
-                    MainTabView()
+                if appState.onboardingCompleted, !showsOnboarding {
+                    WorkoutListView()
                         .environment(appState)
                 } else {
-                    OnboardingWelcomeView()
+                    OnboardingView()
                         .environment(appState)
                 }
             } else {
-                ProgressView("Loading…")
+                Color.page
                     .onAppear { ensureAppState() }
             }
         }
@@ -99,6 +106,15 @@ private struct RootView: View {
         .onChange(of: appState?.onboardingCompleted) { _, completed in
             if completed == true { syncIfStale() }
         }
+    }
+
+    /// For screenshots: `-relay-screen onboarding`.
+    private var showsOnboarding: Bool {
+        #if DEBUG
+        UserDefaults.standard.string(forKey: "relay-screen") == "onboarding"
+        #else
+        false
+        #endif
     }
 
     private func syncIfStale() {
