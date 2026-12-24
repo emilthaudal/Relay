@@ -255,6 +255,17 @@ nonisolated struct IntervalsActivity: Decodable {
     let icu_joules: Double?
     let _note: String?
 
+    // Setting up a formatter costs far more than one parse, and a history has thousands of them.
+    // Both are thread-safe and never changed after this.
+    private nonisolated(unsafe) static let startDateFormatter = ISO8601DateFormatter()
+    private nonisolated static let localDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = TimeZone(secondsFromGMT: 0)
+        df.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return df
+    }()
+
     /// Returns nil for activities that can't or shouldn't be imported: Strava-sourced stubs
     /// (the API withholds their data) and Apple Watch recordings that already live in Health.
     /// Imported from Strava: the API withholds the data and adds a `_note` saying so.
@@ -265,7 +276,7 @@ nonisolated struct IntervalsActivity: Decodable {
     nonisolated func toNormalized(athleteTimeZone: TimeZone?) -> NormalizedWorkout? {
         guard !isStravaStub,
               let type, let elapsed_time, let start_date,
-              let start = ISO8601DateFormatter().date(from: start_date)
+              let start = Self.startDateFormatter.date(from: start_date)
         else { return nil }
         if let device_name, device_name.hasPrefix("Watch") { return nil }
 
@@ -303,11 +314,7 @@ nonisolated struct IntervalsActivity: Decodable {
     /// when it agrees with that offset so DST-aware names end up in Health.
     private nonisolated func timeZone(start: Date, athleteTimeZone: TimeZone?) -> TimeZone? {
         guard let start_date_local else { return athleteTimeZone }
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.timeZone = TimeZone(secondsFromGMT: 0)
-        df.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        guard let localAsUTC = df.date(from: start_date_local) else { return athleteTimeZone }
+        guard let localAsUTC = Self.localDateFormatter.date(from: start_date_local) else { return athleteTimeZone }
         let offset = Int(localAsUTC.timeIntervalSince(start).rounded())
         if let athleteTimeZone, athleteTimeZone.secondsFromGMT(for: start) == offset {
             return athleteTimeZone

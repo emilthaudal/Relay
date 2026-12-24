@@ -157,6 +157,10 @@ struct FuzzTests {
             let activity = try #require(try JSONDecoder().decode([IntervalsActivity].self, from: Data(json.utf8)).first)
             let workout = activity.toNormalized(athleteTimeZone: r.pick(zones))
             if activity.isStravaStub { #expect(workout == nil, "seed \(seed)") }
+            // The adapter reuses its date formatters; a new one must read the same start.
+            if let workout {
+                #expect(workout.startDate == activity.start_date.flatMap(ISO8601DateFormatter().date), "seed \(seed)")
+            }
         }
     }
 
