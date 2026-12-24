@@ -146,12 +146,14 @@ final class SyncEngine {
     private func run(since: Date, appState: AppState, context: ModelContext,
                      onProgress: ((SyncProgress) -> Void)? = nil) async {
         defer { progress = nil }
+        let connections = appState.enabledConnections
         do {
             try await performSync(since: since, appState: appState, context: context) { [weak self] update in
                 self?.progress = update
                 onProgress?(update)
             }
-            appState.lastSyncDate = Date()
+            // A service connected while this ran wasn't looked at.
+            if appState.enabledConnections == connections { appState.lastSyncDate = Date() }
             try? context.save()
         } catch {
             // A cancelled sync is the background task running out of time, not a failure;
@@ -198,6 +200,10 @@ final class SyncEngine {
         for cluster in clusters {
             upsert(cluster: cluster, appState: appState, into: context, known: &known)
         }
+        // Workouts from before Health was connected, which this sync may not have fetched again.
+        for record in try context.fetch(FetchDescriptor<WorkoutRecord>()) {
+            queueForHealth(record, appState: appState, context: context)
+        }
         // Records saved before the list was sectioned by month have no key yet.
         for record in (try? context.fetch(FetchDescriptor<WorkoutRecord>(predicate: #Predicate { $0.monthKey == nil }))) ?? [] {
             record.monthKey = WorkoutRecord.monthKey(for: record.startDate)
@@ -228,7 +234,7 @@ final class SyncEngine {
         for record in pendingForHK {
             try Task.checkCancellation()
             defer { try? context.save() }
-            try await uploadToHealthKit(record: record, skipIfInHealth: true)
+            try await uploadToHealthKit(record: record)
             if record.syncState == .failed { progress.failed += 1 } else { progress.saved += 1 }
             report(progress)
         }
@@ -246,16 +252,15 @@ final class SyncEngine {
     /// Throws only when the whole sync should stop: it was cancelled, or the phone was locked and
     /// Health closed with it. The workout then stays pending. Any other failure is kept on the record.
     ///
-    /// `skipIfInHealth` leaves out a workout another app has saved since it was queued.
-    private func uploadToHealthKit(record: WorkoutRecord, skipIfInHealth: Bool = false) async throws {
+    /// Leaves out a workout another app has saved since it was queued.
+    private func uploadToHealthKit(record: WorkoutRecord) async throws {
         let workout = record.toNormalized()
         guard let hkSync = record.syncRecords.first(where: { $0.connection == .healthKit }) else { return }
 
         hkSync.state = .uploading
 
         do {
-            if skipIfInHealth,
-               let existing = try await healthKit.workouts(startingNear: workout.startDate,
+            if let existing = try await healthKit.workouts(startingNear: workout.startDate,
                                                            tolerance: WorkoutMatcher.startToleranceSeconds)
                    .first(where: { WorkoutMatcher.matches($0, workout) }) {
                 hkSync.externalID = existing.externalID
@@ -357,18 +362,16 @@ final class SyncEngine {
             }
         }
 
-        // Create a pending SyncRecord for HealthKit if not present
-        if appState.enabledConnections.contains(.healthKit),
-           !record.syncRecords.contains(where: { $0.connection == .healthKit }) {
-            let syncRecord = SyncRecord(
-                connection: .healthKit,
-                externalID: "",
-                state: .pending,
-                isPrimarySource: false
-            )
-            syncRecord.workout = record
-            context.insert(syncRecord)
-        }
+        queueForHealth(record, appState: appState, context: context)
+    }
+
+    /// Adds a pending SyncRecord for Health if the workout has none.
+    private func queueForHealth(_ record: WorkoutRecord, appState: AppState, context: ModelContext) {
+        guard appState.enabledConnections.contains(.healthKit),
+              !record.syncRecords.contains(where: { $0.connection == .healthKit }) else { return }
+        let syncRecord = SyncRecord(connection: .healthKit, externalID: "", state: .pending, isPrimarySource: false)
+        syncRecord.workout = record
+        context.insert(syncRecord)
     }
 }
 

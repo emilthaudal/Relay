@@ -19,16 +19,22 @@ struct OnboardingView: View {
     @State private var showingCredentials = false
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 32) {
-            RelayLine(progress: Double(step.rawValue) / 2)
-                .padding(.top, 48)
-            TwoTone(lead: text.lead, rest: text.rest)
-                .id(step)
-                .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(x: 24).combined(with: .opacity), removal: .opacity))
-            if let errorMessage {
-                Text(errorMessage).font(.footnote).foregroundStyle(Color.problem)
+        ScrollView {
+            VStack(alignment: .leading, spacing: 32) {
+                RelayLine(progress: Double(step.rawValue) / 2)
+                    .padding(.top, 48)
+                TwoTone(lead: text.lead, rest: text.rest)
+                    .id(step)
+                    .transition(reduceMotion ? .opacity : .asymmetric(insertion: .offset(x: 24).combined(with: .opacity), removal: .opacity))
+                if let errorMessage {
+                    Text(errorMessage).font(.footnote).foregroundStyle(Color.problem)
+                }
             }
-            Spacer()
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .padding(20)
+        }
+        .scrollBounceBehavior(.basedOnSize)
+        .safeAreaInset(edge: .bottom, spacing: 0) {
             VStack(spacing: 12) {
                 PrimaryButton(title: text.button, isBusy: isBusy, action: next)
                 Button("Not now") { step == .health ? go(to: .intervals) : finish() }
@@ -36,12 +42,13 @@ struct OnboardingView: View {
                     .opacity(step == .welcome ? 0 : 1)
                     .disabled(step == .welcome || isBusy)
             }
+            .padding(20)
+            .background(Color.page)
         }
-        .padding(20)
         .background(Color.page)
         .sheet(isPresented: $showingCredentials) {
             IntervalsCredentialsView {
-                appState.enabledConnections.insert(.intervals)
+                appState.connect(.intervals)
                 finish()
             }
         }
@@ -68,7 +75,7 @@ struct OnboardingView: View {
         case .health:
             run {
                 try await HealthKitAdapter().authenticate()
-                appState.enabledConnections.insert(.healthKit)
+                appState.connect(.healthKit)
                 go(to: .intervals)
             }
         case .intervals:
@@ -76,7 +83,7 @@ struct OnboardingView: View {
                 // Signed in before a reinstall: the Keychain still has it.
                 let adapter = IntervalsAdapter()
                 if await adapter.isConnected, (try? await adapter.authenticate()) != nil {
-                    appState.enabledConnections.insert(.intervals)
+                    appState.connect(.intervals)
                     finish()
                 } else {
                     showingCredentials = true
