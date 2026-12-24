@@ -123,6 +123,42 @@ struct SyncEngineTests {
         #expect(try healthState() == .synced)
     }
 
+    @Test("connecting Health after a sync saves the workouts found before it, however old")
+    func connectsHealthLater() async throws {
+        appState.enabledConnections = [.intervals]
+        await sync(SyncEngine(healthKit: health, intervals: StubIntervals([workout()], streams: .success(streams))))
+        #expect(appState.lastSyncDate != nil)
+        #expect(await health.writes.isEmpty)
+
+        appState.connect(.healthKit)
+        #expect(appState.lastSyncDate == nil)
+        // The ride is too old for this sync to fetch it again.
+        await sync(SyncEngine(healthKit: health, intervals: StubIntervals([], streams: .success(streams))))
+        #expect(await health.writes == [.streams("i1")])
+    }
+
+    @Test("a sync during which the connections changed doesn't count as the last one")
+    func connectionsChangeDuringSync() async throws {
+        let appState = appState
+        let intervals = StubIntervals([workout()], streams: .success(nil)) {
+            await MainActor.run { _ = appState.enabledConnections.remove(.intervals) }
+        }
+        await sync(SyncEngine(healthKit: health, intervals: intervals))
+        #expect(appState.lastSyncDate == nil)
+    }
+
+    @Test("Save now doesn't write a workout another app has saved")
+    func saveNowSkipsWhenInHealth() async throws {
+        appState.autoSyncToHealthKit = false
+        let engine = SyncEngine(healthKit: health, intervals: StubIntervals([workout()], streams: .success(streams)))
+        await sync(engine)
+        await health.answerNearby(.success([workout(id: "rungap", source: .healthKit)]))
+        let record = try #require(try container.mainContext.fetch(FetchDescriptor<WorkoutRecord>()).first)
+        await engine.exportWorkout(record: record, to: .healthKit, context: container.mainContext)
+        #expect(await health.writes.isEmpty)
+        #expect(try healthState() == .synced)
+    }
+
     @Test("progress doesn't count a failed workout as saved")
     func progressCountsFailures() async throws {
         let intervals = StubIntervals([workout()], streams: .failure(AdapterError.networkError("HTTP 500")))

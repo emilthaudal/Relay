@@ -48,7 +48,7 @@ struct SettingsConnectionRow: View {
         }
         .sheet(isPresented: $showIntervalsSheet) {
             IntervalsCredentialsView(onConnected: {
-                appState.enabledConnections.insert(.intervals)
+                appState.connect(.intervals)
             })
             .environment(appState)
         }
@@ -71,7 +71,7 @@ struct SettingsConnectionRow: View {
                     break
                 }
                 await MainActor.run {
-                    appState.enabledConnections.insert(connection)
+                    appState.connect(connection)
                     isConnecting = false
                 }
             } catch {
