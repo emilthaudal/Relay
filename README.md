@@ -122,6 +122,8 @@ xcodebuild test \
   -only-testing:RelayTests
 ```
 
+The fuzz tests (`RelayTests/FuzzTests.swift`) use fixed seeds; prefix the command with `TEST_RUNNER_RELAY_FUZZ_ITERATIONS=100000` and add `-only-testing:RelayTests/FuzzTests` for a longer run. `scripts/benchmark.sh` times the hot paths with optimisation on.
+
 `RelayUITests` only answers the Health permission sheet for `scripts/verify-health.sh`, hence `-only-testing`.
 
 ## Known Limitations
