@@ -76,6 +76,14 @@ struct IntervalsActivityTests {
         #expect(try IntervalsAdapter.parseStreams(Data(json.utf8), startDate: .now)?.time == [0, 1, 3, 4])
     }
 
+    @Test("energy too large to count is left out instead of crashing", arguments: ["calories", "icu_joules"])
+    func hugeEnergy(field: String) throws {
+        let activity = try decode("""
+        {"id": "i6", "type": "Ride", "elapsed_time": 60, "start_date": "2026-10-01T06:00:00Z", "\(field)": 1e300}
+        """)
+        #expect(try #require(activity.toNormalized(athleteTimeZone: nil)).calories == nil)
+    }
+
     @Test("an Apple Watch recording is skipped because it already lives in Health, but isn't a Strava stub")
     func appleWatch() throws {
         let activity = try decode("""

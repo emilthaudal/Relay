@@ -271,7 +271,7 @@ nonisolated struct IntervalsActivity: Decodable {
 
         // Prefer Intervals.icu's own calorie estimate; fall back to mechanical kJ→dietary kcal
         // (~23% metabolic efficiency: joules / 4184 / 0.23 ≈ joules / 962)
-        let kcal: Int? = calories.map { Int($0) } ?? icu_joules.map { Int($0 / 962) }
+        let kcal = (calories ?? icu_joules.map { $0 / 962 }).flatMap { Int(exactly: $0.rounded(.towardZero)) }
         let sport = SportType(intervalsType: type)
 
         return NormalizedWorkout(
