@@ -106,6 +106,7 @@ private struct RootView: View {
         .onChange(of: appState?.onboardingCompleted) { _, completed in
             if completed == true { syncIfStale() }
         }
+        .onChange(of: appState?.enabledConnectionsRaw) { syncIfStale() }
     }
 
     /// For screenshots: `-relay-screen onboarding`.

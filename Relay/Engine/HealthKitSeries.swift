@@ -18,7 +18,8 @@ nonisolated struct HealthKitSeries {
     /// Cumulative quantities (distance, energy) are written in buckets of this many stream points.
     static let bucketSize = 10
     /// Bike computers stop recording while paused, which leaves a hole in `time`. Shorter holes
-    /// are dropped readings.
+    /// are dropped readings, and so are ones under five times the usual spacing: some devices
+    /// record only every few seconds.
     static let shortestPause = 10
 
     private var count: Int { streams.time.count }
@@ -178,7 +179,10 @@ nonisolated struct HealthKitSeries {
 
     /// Indices of the last point before each pause.
     private var pauses: [Int] {
-        (0..<max(count - 1, 0)).filter { streams.time[$0 + 1] - streams.time[$0] >= Self.shortestPause }
+        let gaps = zip(streams.time.dropFirst(), streams.time).map { $0 - $1 }
+        guard !gaps.isEmpty else { return [] }
+        let shortest = max(Self.shortestPause, 5 * gaps.sorted()[gaps.count / 2])
+        return gaps.indices.filter { gaps[$0] >= shortest }
     }
 
     private func bucketInterval(_ bucket: ClosedRange<Int>) -> DateInterval? {
@@ -200,7 +204,7 @@ nonisolated struct HealthKitSeries {
 
     /// Health leaves the time between pause and resume out of the workout's duration.
     func pauseEvents() -> [HKWorkoutEvent] {
-        pauses.flatMap { i in
+        pauses.filter { date(at: $0 + 1) <= workoutEnd }.flatMap { i in
             [HKWorkoutEvent(type: .pause, dateInterval: DateInterval(start: date(at: i).addingTimeInterval(1), duration: 0), metadata: nil),
              HKWorkoutEvent(type: .resume, dateInterval: DateInterval(start: date(at: i + 1), duration: 0), metadata: nil)]
         }

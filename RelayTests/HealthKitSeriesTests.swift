@@ -99,6 +99,17 @@ struct HealthKitSeriesTests {
         #expect(HealthKitSeries(streams: streams, workout: workout, workoutEnd: start.addingTimeInterval(8)).pauseEvents().isEmpty)
     }
 
+    @Test("a device that records every ten seconds isn't paused all the time")
+    func sparseRecording() {
+        let times = Array(stride(from: 0, to: 600, by: 10)) + Array(stride(from: 1200, through: 1800, by: 10))
+        let streams = ActivityStreams(startDate: start, time: times, distance: times.map(Double.init))
+        let workout = NormalizedWorkout(externalID: "i1", source: .intervals, startDate: start, duration: 1800,
+                                        sportType: .ride, name: "Test")
+        let series = HealthKitSeries(streams: streams, workout: workout, workoutEnd: start.addingTimeInterval(1800))
+        #expect(series.pauseEvents().map { $0.dateInterval.start.timeIntervalSince(start) } == [591, 1200])
+        #expect(quantities(series.samples(), .distanceCycling, unit: .meter()).reduce(0, +) == 590 + 600)
+    }
+
     @Test("coasting is left out of cadence")
     func coasting() {
         let s = series(sport: .ride, seconds: 3) { $0.cadence = [90, 0, 80] }

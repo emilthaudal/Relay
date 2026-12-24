@@ -35,6 +35,12 @@ final class AppState {
         set { enabledConnectionsRaw = newValue.map { $0.rawValue } }
     }
 
+    /// Clears the last sync date, because no earlier sync looked at the new connection.
+    func connect(_ connection: ConnectionType) {
+        enabledConnections.insert(connection)
+        lastSyncDate = nil
+    }
+
     // MARK: - Source Priority
 
     /// Per-sport source priority. Key: SportType.rawValue, Value: [ConnectionType.rawValue] ordered highest→lowest.
