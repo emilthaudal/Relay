@@ -125,6 +125,29 @@ struct HealthKitSeriesTests {
         #expect(quantities(samples, .distanceCycling, unit: .meter()) == [500])
     }
 
+    @Test("a sample longer than Health allows is split, and the total is kept")
+    func longSamples() {
+        let days = 10.0 * 86_400
+        let end = start.addingTimeInterval(days)
+        let whole = NormalizedWorkout(externalID: "i1", source: .intervals, startDate: start, duration: days,
+                                      sportType: .ride, name: "Test", distance: 900_000, calories: 5000)
+        let sparse = ActivityStreams(startDate: start, time: [0, 5 * 86_400, 10 * 86_400], distance: [0, 400_000, 900_000])
+        for streams in [ActivityStreams(startDate: start, time: Array(0..<60)), sparse] {
+            let samples = HealthKitSeries(streams: streams, workout: whole, workoutEnd: end).samples()
+            let distance = samples.filter { $0.sampleType == HKQuantityType(.distanceCycling) }
+            #expect(distance.count == 3)
+            #expect(distance.first?.startDate == start && distance.last?.endDate == end)
+            #expect(zip(distance, distance.dropFirst()).allSatisfy { $0.endDate == $1.startDate })
+            #expect(abs(quantities(samples, .distanceCycling, unit: .meter()).reduce(0, +) - 900_000) < 0.001)
+        }
+        let watts = HealthKitSeries.split(HKQuantityType(.cyclingPower), unit: .watt(), value: 200, start: start, end: end)
+        #expect(quantities(watts, .cyclingPower, unit: .watt()).allSatisfy { $0 == 200 })
+        let short = HealthKitSeries.split(HKQuantityType(.distanceCycling), unit: .meter(), value: 5, start: start, end: start.addingTimeInterval(60))
+        #expect(short.count == 1)
+        #expect(HealthKitSeries.split(HKQuantityType(.distanceCycling), unit: .meter(), value: 5, start: start,
+                                      end: start.addingTimeInterval(9.2e18)).isEmpty)
+    }
+
     @Test("indoor rides get no route, even with coordinates")
     func indoorNoRoute() {
         let s = series(sport: .virtualRide, isTrainer: true, seconds: 2) {

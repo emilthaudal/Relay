@@ -24,6 +24,21 @@ nonisolated struct HealthKitSeries {
 
     private var count: Int { streams.time.count }
 
+    /// One sample, or several back to back when it lasts longer than Health allows for its type: creating
+    /// a longer one raises an exception that ends the app. A total is shared out evenly; an average repeats.
+    static func split(_ type: HKQuantityType, unit: HKUnit, value: Double, start: Date, end: Date) -> [HKSample] {
+        let duration = end.timeIntervalSince(start)
+        let parts = type.isMaximumDurationRestricted && duration > type.maximumAllowedDuration
+            ? Int(duration / type.maximumAllowedDuration) + 1 : 1
+        // Years long is a broken recording, not a workout.
+        guard parts <= 1000 else { return [] }
+        let quantity = HKQuantity(unit: unit, doubleValue: type.aggregationStyle == .cumulative ? value / Double(parts) : value)
+        func date(_ part: Int) -> Date {
+            part == parts ? end : start.addingTimeInterval(duration * Double(part) / Double(parts))
+        }
+        return (0..<parts).map { HKQuantitySample(type: type, quantity: quantity, start: date($0), end: date($0 + 1)) }
+    }
+
     func samples() -> [HKSample] {
         discreteSamples() + distanceSamples() + energySamples() + stepSamples()
     }
@@ -108,16 +123,14 @@ nonisolated struct HealthKitSeries {
         let type = HKQuantityType(workout.sportType.hkDistanceType)
         guard let distance = streams.distance else {
             guard let total = workout.distance, total > 0 else { return [] }
-            return [HKQuantitySample(type: type, quantity: HKQuantity(unit: .meter(), doubleValue: total),
-                                     start: workout.startDate, end: workoutEnd)]
+            return Self.split(type, unit: .meter(), value: total, start: workout.startDate, end: workoutEnd)
         }
         let cumulative = forwardFilled(distance)
 
-        return buckets().compactMap { bucket in
+        return buckets().flatMap { bucket -> [HKSample] in
             let meters = cumulative[bucket.upperBound] - cumulative[bucket.lowerBound]
-            guard meters > 0, let interval = bucketInterval(bucket) else { return nil }
-            return HKQuantitySample(type: type, quantity: HKQuantity(unit: .meter(), doubleValue: meters),
-                                    start: interval.start, end: interval.end)
+            guard meters > 0, let interval = bucketInterval(bucket) else { return [] }
+            return Self.split(type, unit: .meter(), value: meters, start: interval.start, end: interval.end)
         }
     }
 
@@ -134,11 +147,10 @@ nonisolated struct HealthKitSeries {
         guard weightSum > 0 else { return [] }
 
         let type = HKQuantityType(.activeEnergyBurned)
-        return zip(buckets, weights).compactMap { bucket, weight in
+        return zip(buckets, weights).flatMap { bucket, weight -> [HKSample] in
             let kcal = Double(total) * weight / weightSum
-            guard kcal > 0, let interval = bucketInterval(bucket) else { return nil }
-            return HKQuantitySample(type: type, quantity: HKQuantity(unit: .kilocalorie(), doubleValue: kcal),
-                                    start: interval.start, end: interval.end)
+            guard kcal > 0, let interval = bucketInterval(bucket) else { return [] }
+            return Self.split(type, unit: .kilocalorie(), value: kcal, start: interval.start, end: interval.end)
         }
     }
 
@@ -150,17 +162,16 @@ nonisolated struct HealthKitSeries {
         // Whole steps per bucket, rounded on the running total so rounding doesn't add up.
         var exactTotal = 0.0
         var writtenTotal = 0.0
-        return buckets().compactMap { bucket in
+        return buckets().flatMap { bucket -> [HKSample] in
             exactTotal += bucket.dropLast().reduce(0.0) { total, i in
                 guard let spm = cadence[safe: i] ?? nil, (0...150).contains(spm) else { return total }
                 let seconds = Double(streams.time[i + 1] - streams.time[i])
                 return total + 2 * spm * seconds / 60
             }
             let steps = exactTotal.rounded() - writtenTotal
-            guard steps >= 1, let interval = bucketInterval(bucket) else { return nil }
+            guard steps >= 1, let interval = bucketInterval(bucket) else { return [] }
             writtenTotal += steps
-            return HKQuantitySample(type: type, quantity: HKQuantity(unit: .count(), doubleValue: steps),
-                                    start: interval.start, end: interval.end)
+            return Self.split(type, unit: .count(), value: steps, start: interval.start, end: interval.end)
         }
     }
 
