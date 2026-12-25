@@ -25,10 +25,15 @@ private actor StubIntervals: WorkoutSource {
         self.onFetchStreams = onFetchStreams
     }
 
+    private var listFails = false
+    func failList() { listFails = true }
     func answer(_ streams: Result<ActivityStreams?, any Error>) { self.streams = streams }
     func authenticate() {}
     func disconnect() {}
-    func fetchWorkouts(since date: Date) -> [NormalizedWorkout] { workouts }
+    func fetchWorkouts(since date: Date) throws -> [NormalizedWorkout] {
+        if listFails { throw AdapterError.networkError("HTTP 500") }
+        return workouts
+    }
     func upload(_ workout: NormalizedWorkout) -> String { "" }
     func fetchStreams(activityID: String, startDate: Date) async throws -> ActivityStreams? {
         await onFetchStreams()
@@ -121,6 +126,17 @@ struct SyncEngineTests {
         await sync(engine)
         #expect(await health.writes == [.streams("i1")])
         #expect(try healthState() == .synced)
+    }
+
+    @Test("a failed fetch doesn't count as a sync when nothing is being saved to Health")
+    func failedFetchWithoutAutoSync() async throws {
+        appState.autoSyncToHealthKit = false
+        let intervals = StubIntervals([workout()], streams: .success(nil))
+        await intervals.failList()
+        let engine = SyncEngine(healthKit: health, intervals: intervals)
+        await sync(engine)
+        #expect(appState.lastSyncDate == nil)
+        #expect(engine.lastError != nil)
     }
 
     @Test("connecting Health after a sync saves the workouts found before it, however old")

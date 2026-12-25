@@ -194,14 +194,17 @@ final class SyncEngine {
         // 2. Cluster into matched groups and persist
         let clusters = WorkoutMatcher.cluster(allWorkouts)
         var known: [String: WorkoutRecord] = [:]
-        for record in try context.fetch(FetchDescriptor<WorkoutRecord>()) {
+        // The sync records come with each fetch, not one query per workout.
+        var everyRecord = FetchDescriptor<WorkoutRecord>()
+        everyRecord.relationshipKeyPathsForPrefetching = [\.syncRecords]
+        for record in try context.fetch(everyRecord) {
             for sync in record.syncRecords { known[Self.key(sync.connection, sync.externalID)] = record }
         }
         for cluster in clusters {
             upsert(cluster: cluster, appState: appState, into: context, known: &known)
         }
         // Workouts from before Health was connected, which this sync may not have fetched again.
-        for record in try context.fetch(FetchDescriptor<WorkoutRecord>()) {
+        for record in try context.fetch(everyRecord) {
             queueForHealth(record, appState: appState, context: context)
         }
         // Records saved before the list was sectioned by month have no key yet.
@@ -212,10 +215,15 @@ final class SyncEngine {
 
         // 3. Upload to HealthKit every workout that isn't there yet. Failed ones are tried again,
         // and so are ones left "uploading" when iOS ended the app: only one sync runs at a time.
+        // A failed fetch is still thrown, so the sync doesn't count as done.
+        let fetchFailure = fetchErrors.isEmpty ? nil : AdapterError.fetchFailed(fetchErrors.joined(separator: "\n"))
         guard appState.enabledConnections.contains(.healthKit),
-              appState.autoSyncToHealthKit else { return }
+              appState.autoSyncToHealthKit else {
+            if let fetchFailure { throw fetchFailure }
+            return
+        }
 
-        let allRecords = (try? context.fetch(FetchDescriptor<WorkoutRecord>())) ?? []
+        let allRecords = (try? context.fetch(everyRecord)) ?? []
         let pending = allRecords.filter { record in
             record.syncRecords.contains { $0.connection == .healthKit && [.pending, .failed, .uploading].contains($0.state) }
         }
@@ -242,9 +250,7 @@ final class SyncEngine {
             lastError = AdapterError.uploadFailed("\(progress.failed) of \(progress.total) workouts weren't saved to Apple Health. Relay tries again at the next sync.")
         }
 
-        if !fetchErrors.isEmpty {
-            throw AdapterError.fetchFailed(fetchErrors.joined(separator: "\n"))
-        }
+        if let fetchFailure { throw fetchFailure }
     }
 
     // MARK: - HealthKit upload

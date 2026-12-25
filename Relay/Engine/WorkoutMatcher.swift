@@ -40,9 +40,9 @@ struct WorkoutMatcher {
     // MARK: - Private
 
     static func matches(_ a: NormalizedWorkout, _ b: NormalizedWorkout) -> Bool {
-        guard compatibleSportTypes(a.sportType, b.sportType) else { return false }
+        // Start time first: it rules out nearly every pair and costs the least.
         let timeDiff = abs(a.startDate.timeIntervalSince(b.startDate))
-        guard timeDiff <= startToleranceSeconds else { return false }
+        guard timeDiff <= startToleranceSeconds, compatibleSportTypes(a.sportType, b.sportType) else { return false }
         let overlapStart = max(a.startDate, b.startDate)
         let overlapEnd = min(a.startDate.addingTimeInterval(a.duration), b.startDate.addingTimeInterval(b.duration))
         let overlap = overlapEnd.timeIntervalSince(overlapStart)

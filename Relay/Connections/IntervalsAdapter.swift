@@ -137,24 +137,56 @@ actor IntervalsAdapter: WorkoutSource {
             streamMap[item.type] = item
         }
 
-        let time = (streamMap["time"]?.data ?? []).map { Int($0 ?? 0) }
-        guard time.count > 1 else { return nil }
+        let points = usablePoints(streamMap["time"]?.data ?? [])
+        guard points.count > 1 else { return nil }
+        /// The readings of the points kept, in step with `time`.
+        func kept(_ values: [Double?]?) -> [Double?]? {
+            values.map { values in points.map { $0.index < values.count ? values[$0.index] : nil } }
+        }
         return ActivityStreams(
             startDate: startDate,
-            time:      time,
-            heartRate: streamMap["heartrate"]?.data,
-            watts:     streamMap["watts"]?.data,
-            cadence:   streamMap["cadence"]?.data,
-            velocity:  streamMap["velocity_smooth"]?.data,
-            altitude:  streamMap["altitude"]?.data,
-            distance:  streamMap["distance"]?.data,
-            latitude:  streamMap["latlng"]?.data,
-            longitude: streamMap["latlng"]?.data2,
-            temperature:         streamMap["temp"]?.data,
-            groundContactTime:   streamMap["stance_time"]?.data,
-            verticalOscillation: streamMap["vertical_oscillation"]?.data,
-            stepLength:          streamMap["step_length"]?.data
+            time:      points.map(\.seconds),
+            heartRate: kept(streamMap["heartrate"]?.data),
+            watts:     kept(streamMap["watts"]?.data),
+            cadence:   kept(streamMap["cadence"]?.data),
+            velocity:  kept(streamMap["velocity_smooth"]?.data),
+            altitude:  kept(streamMap["altitude"]?.data),
+            distance:  kept(streamMap["distance"]?.data),
+            latitude:  kept(streamMap["latlng"]?.data),
+            longitude: kept(streamMap["latlng"]?.data2),
+            temperature:         kept(streamMap["temp"]?.data),
+            groundContactTime:   kept(streamMap["stance_time"]?.data),
+            verticalOscillation: kept(streamMap["vertical_oscillation"]?.data),
+            stepLength:          kept(streamMap["step_length"]?.data)
         )
+    }
+
+    /// The points that can be placed on the time axis: with a time, within a year of the start and
+    /// in the longest run of rising times. So stray readings far ahead are left out, not all that follow them.
+    private nonisolated static func usablePoints(_ time: [Double?]) -> [(index: Int, seconds: Int)] {
+        let timed = time.enumerated().compactMap { index, value -> (index: Int, seconds: Int)? in
+            guard let value, value >= 0, value < 31_536_000 else { return nil }
+            return (index, Int(value))
+        }
+        // From the end: how many points the longest run starting at each one has. `starts[n]` is the latest
+        // time that starts a run of n + 1, so it falls as n grows.
+        var starts: [Int] = []
+        var lengths = [Int](repeating: 0, count: timed.count)
+        for i in timed.indices.reversed() {
+            var low = 0, high = starts.count
+            while low < high {
+                let middle = (low + high) / 2
+                if starts[middle] > timed[i].seconds { low = middle + 1 } else { high = middle }
+            }
+            if low == starts.count { starts.append(timed[i].seconds) } else { starts[low] = timed[i].seconds }
+            lengths[i] = low + 1
+        }
+        var points: [(index: Int, seconds: Int)] = []
+        for (point, length) in zip(timed, lengths)
+        where length == starts.count - points.count && point.seconds > points.last?.seconds ?? -1 {
+            points.append(point)
+        }
+        return points
     }
 
     // MARK: - Helpers
@@ -235,6 +267,17 @@ nonisolated struct IntervalsActivity: Decodable {
     let icu_joules: Double?
     let _note: String?
 
+    // Setting up a formatter costs far more than one parse, and a history has thousands of them.
+    // Both are thread-safe and never changed after this.
+    private nonisolated(unsafe) static let startDateFormatter = ISO8601DateFormatter()
+    private nonisolated static let localDateFormatter: DateFormatter = {
+        let df = DateFormatter()
+        df.locale = Locale(identifier: "en_US_POSIX")
+        df.timeZone = TimeZone(secondsFromGMT: 0)
+        df.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
+        return df
+    }()
+
     /// Returns nil for activities that can't or shouldn't be imported: Strava-sourced stubs
     /// (the API withholds their data) and Apple Watch recordings that already live in Health.
     /// Imported from Strava: the API withholds the data and adds a `_note` saying so.
@@ -245,13 +288,13 @@ nonisolated struct IntervalsActivity: Decodable {
     nonisolated func toNormalized(athleteTimeZone: TimeZone?) -> NormalizedWorkout? {
         guard !isStravaStub,
               let type, let elapsed_time, let start_date,
-              let start = ISO8601DateFormatter().date(from: start_date)
+              let start = Self.startDateFormatter.date(from: start_date)
         else { return nil }
         if let device_name, device_name.hasPrefix("Watch") { return nil }
 
         // Prefer Intervals.icu's own calorie estimate; fall back to mechanical kJ→dietary kcal
         // (~23% metabolic efficiency: joules / 4184 / 0.23 ≈ joules / 962)
-        let kcal: Int? = calories.map { Int($0) } ?? icu_joules.map { Int($0 / 962) }
+        let kcal = (calories ?? icu_joules.map { $0 / 962 }).flatMap { Int(exactly: $0.rounded(.towardZero)) }
         let sport = SportType(intervalsType: type)
 
         return NormalizedWorkout(
@@ -283,11 +326,7 @@ nonisolated struct IntervalsActivity: Decodable {
     /// when it agrees with that offset so DST-aware names end up in Health.
     private nonisolated func timeZone(start: Date, athleteTimeZone: TimeZone?) -> TimeZone? {
         guard let start_date_local else { return athleteTimeZone }
-        let df = DateFormatter()
-        df.locale = Locale(identifier: "en_US_POSIX")
-        df.timeZone = TimeZone(secondsFromGMT: 0)
-        df.dateFormat = "yyyy-MM-dd'T'HH:mm:ss"
-        guard let localAsUTC = df.date(from: start_date_local) else { return athleteTimeZone }
+        guard let localAsUTC = Self.localDateFormatter.date(from: start_date_local) else { return athleteTimeZone }
         let offset = Int(localAsUTC.timeIntervalSince(start).rounded())
         if let athleteTimeZone, athleteTimeZone.secondsFromGMT(for: start) == offset {
             return athleteTimeZone

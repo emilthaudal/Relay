@@ -62,6 +62,37 @@ struct IntervalsActivityTests {
         #expect(try IntervalsAdapter.parseStreams(Data(json.utf8), startDate: .now)?.time == nil)
     }
 
+    @Test("points whose time is missing or goes back are left out, with their readings")
+    func unorderedTime() throws {
+        let json = #"[{"type": "time", "data": [0, 1, null, 3, 3, 2, 4]}, {"type": "heartrate", "data": [100, 101, 102, 103, 104, 105, 106]}]"#
+        let streams = try #require(try IntervalsAdapter.parseStreams(Data(json.utf8), startDate: .now))
+        #expect(streams.time == [0, 1, 3, 4])
+        #expect(streams.heartRate == [100, 101, 103, 106])
+    }
+
+    @Test("a time far out of line doesn't crash or take the rest of the recording with it", arguments: ["1e300", "999999"])
+    func strayTime(stray: String) throws {
+        let json = #"[{"type": "time", "data": [0, 1, \#(stray), 3, 4]}]"#
+        #expect(try IntervalsAdapter.parseStreams(Data(json.utf8), startDate: .now)?.time == [0, 1, 3, 4])
+    }
+
+    @Test("several stray times in a row don't take the rest of the recording with them", arguments: [0, 30])
+    func strayTimes(before: Int) throws {
+        let time = Array(0..<before) + [900_000, 900_001, 900_002] + Array(before..<60)
+        let json = #"[{"type": "time", "data": \#(time)}, {"type": "heartrate", "data": \#(time)}]"#
+        let streams = try #require(try IntervalsAdapter.parseStreams(Data(json.utf8), startDate: .now))
+        #expect(streams.time == Array(0..<60))
+        #expect(streams.heartRate == (0..<60).map(Double.init))
+    }
+
+    @Test("energy too large to count is left out instead of crashing", arguments: ["calories", "icu_joules"])
+    func hugeEnergy(field: String) throws {
+        let activity = try decode("""
+        {"id": "i6", "type": "Ride", "elapsed_time": 60, "start_date": "2026-10-01T06:00:00Z", "\(field)": 1e300}
+        """)
+        #expect(try #require(activity.toNormalized(athleteTimeZone: nil)).calories == nil)
+    }
+
     @Test("an Apple Watch recording is skipped because it already lives in Health, but isn't a Strava stub")
     func appleWatch() throws {
         let activity = try decode("""

@@ -230,53 +230,35 @@ actor HealthKitAdapter: WorkoutStore {
         let isCycling = workout.sportType.isCycling
 
         if let hr = workout.avgHeartRate {
-            samples.append(HKQuantitySample(
-                type: HKQuantityType(.heartRate),
-                quantity: HKQuantity(unit: .count().unitDivided(by: .minute()), doubleValue: hr),
-                start: start, end: end
-            ))
+            samples += HealthKitSeries.split(HKQuantityType(.heartRate), unit: .count().unitDivided(by: .minute()),
+                                             value: hr, start: start, end: end)
         }
 
         if let watts = workout.avgPower {
             let id: HKQuantityTypeIdentifier = isCycling ? .cyclingPower : .runningPower
-            samples.append(HKQuantitySample(
-                type: HKQuantityType(id),
-                quantity: HKQuantity(unit: .watt(), doubleValue: watts),
-                start: start, end: end
-            ))
+            samples += HealthKitSeries.split(HKQuantityType(id), unit: .watt(),
+                                             value: watts, start: start, end: end)
         }
 
         if let rpm = workout.avgCadence, isCycling {
-            samples.append(HKQuantitySample(
-                type: HKQuantityType(.cyclingCadence),
-                quantity: HKQuantity(unit: HKUnit(from: "count/min"), doubleValue: rpm),
-                start: start, end: end
-            ))
+            samples += HealthKitSeries.split(HKQuantityType(.cyclingCadence), unit: HKUnit(from: "count/min"),
+                                             value: rpm, start: start, end: end)
         }
 
         if let speed = workout.avgSpeed {
             let id: HKQuantityTypeIdentifier = isCycling ? .cyclingSpeed : .runningSpeed
-            samples.append(HKQuantitySample(
-                type: HKQuantityType(id),
-                quantity: HKQuantity(unit: .meter().unitDivided(by: .second()), doubleValue: speed),
-                start: start, end: end
-            ))
+            samples += HealthKitSeries.split(HKQuantityType(id), unit: .meter().unitDivided(by: .second()),
+                                             value: speed, start: start, end: end)
         }
 
         if let meters = workout.distance {
-            samples.append(HKQuantitySample(
-                type: HKQuantityType(workout.sportType.hkDistanceType),
-                quantity: HKQuantity(unit: .meter(), doubleValue: meters),
-                start: start, end: end
-            ))
+            samples += HealthKitSeries.split(HKQuantityType(workout.sportType.hkDistanceType), unit: .meter(),
+                                             value: meters, start: start, end: end)
         }
 
         if let kcal = workout.calories {
-            samples.append(HKQuantitySample(
-                type: HKQuantityType(.activeEnergyBurned),
-                quantity: HKQuantity(unit: .kilocalorie(), doubleValue: Double(kcal)),
-                start: start, end: end
-            ))
+            samples += HealthKitSeries.split(HKQuantityType(.activeEnergyBurned), unit: .kilocalorie(),
+                                             value: Double(kcal), start: start, end: end)
         }
 
         return samples
